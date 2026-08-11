@@ -1,7 +1,7 @@
 use anyhow::Result;
-use brain_core::{walk_inbox, Config, Database};
+use brain_core::{Config, Database, FileStorageService, register_files, walk_inbox};
 use clap::{Parser, Subcommand};
-use tracing::info;
+use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
@@ -62,6 +62,26 @@ async fn cmd_scan(config: &Config, dry_run: bool) -> Result<()> {
     db.run_migrations().await?;
     info!(db = %config.storage.db_path.display(), "Database ready");
 
-    info!("Scan complete. File registration pipeline arrives in a later block.");
+    let storage = FileStorageService::new(&config.storage.originals_dir);
+    let report = register_files(db.pool(), &storage, &files, "household_documents").await?;
+
+    info!(
+        imported = report.imported,
+        duplicates = report.duplicates,
+        skipped_errors = report.skipped_errors,
+        "Registration complete"
+    );
+
+    for file in &report.files {
+        match file {
+            brain_core::RegistrationResult::Imported(f) => {
+                info!(file_id = %f.file_id, mime = %f.mime_type, kind = %f.file_kind, "Imported")
+            }
+            brain_core::RegistrationResult::Duplicate(f) => {
+                warn!(file_id = %f.file_id, mime = %f.mime_type, kind = %f.file_kind, "Duplicate")
+            }
+        }
+    }
+
     Ok(())
 }

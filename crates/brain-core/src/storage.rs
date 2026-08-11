@@ -12,6 +12,8 @@ pub struct StoredFileResult {
     pub stored_path: PathBuf,
     pub sha256: String,
     pub size_bytes: u64,
+    pub mime_type: String,
+    pub file_kind: String,
 }
 
 #[derive(Debug, Clone)]
@@ -56,6 +58,9 @@ impl FileStorageService {
 
         let file_id = Uuid::new_v4().to_string();
 
+        let (mime_type, file_kind) = crate::file_type::classify_file(src_path);
+        let file_kind = file_kind.as_str().to_string();
+
         let prefix = &sha256[..2];
         let target_dir = self.originals_dir.join(prefix);
         fs::create_dir_all(&target_dir)
@@ -77,6 +82,8 @@ impl FileStorageService {
             stored_path,
             sha256,
             size_bytes,
+            mime_type,
+            file_kind,
         })
     }
 }

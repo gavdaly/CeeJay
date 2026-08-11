@@ -16,3 +16,12 @@
   - File classification module
 - Done when:
   - Sample files are classified correctly.
+
+---
+
+## Notes
+
+- Added `crates/brain-core/src/file_type.rs` with `FileKind` enum and `classify_file`.
+- Classifies by extension with a MIME fallback to `application/octet-stream` and `unknown`.
+- Kinds mapped: `document`, `photo`, `email`, `contact`, `unknown`.
+- Verified by unit tests covering documents, photos, emails, contacts, unknown, case sensitivity, and no-extension files.

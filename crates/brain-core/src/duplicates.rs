@@ -14,6 +14,8 @@ pub struct FileRecord {
     pub stored_path: String,
     pub size_bytes: i64,
     pub collection: String,
+    pub mime_type: String,
+    pub file_kind: String,
 }
 
 #[derive(Debug, Clone)]
@@ -26,8 +28,8 @@ pub async fn find_existing_by_sha256(
     pool: &Pool<Sqlite>,
     sha256: &str,
 ) -> Result<Option<FileRecord>> {
-    let row = sqlx::query_as::<_, (String, String, String, String, String, i64, String)>(
-        "SELECT id, sha256, original_name, original_path, stored_path, size_bytes, collection
+    let row = sqlx::query_as::<_, (String, String, String, String, String, i64, String, String, String)>(
+        "SELECT id, sha256, original_name, original_path, stored_path, size_bytes, collection, mime_type, file_kind
          FROM files WHERE sha256 = ?",
     )
     .bind(sha256)
@@ -35,7 +37,7 @@ pub async fn find_existing_by_sha256(
     .await
     .context("Failed to query files table by sha256")?;
 
-    Ok(row.map(|(id, sha256, original_name, original_path, stored_path, size_bytes, collection)| {
+    Ok(row.map(|(id, sha256, original_name, original_path, stored_path, size_bytes, collection, mime_type, file_kind)| {
         FileRecord {
             id,
             sha256,
@@ -44,6 +46,8 @@ pub async fn find_existing_by_sha256(
             stored_path,
             size_bytes,
             collection,
+            mime_type,
+            file_kind,
         }
     }))
 }
@@ -103,8 +107,8 @@ pub async fn import_file(
         &stored,
         src_path,
         collection,
-        "application/octet-stream",
-        "unknown",
+        &stored.mime_type,
+        &stored.file_kind,
     )
     .await?;
 

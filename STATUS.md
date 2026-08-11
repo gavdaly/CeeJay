@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 020
+Last completed block: 022
 Current phase: Phase 3 — Ingestion Foundation
-Next block: 021
-Last updated: 2026-08-11 02:06
+Next block: 023
+Last updated: 2026-08-11 02:14
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -26,6 +26,8 @@ Last updated: 2026-08-11 02:06
 - 018: Implement hashing and duplicate detection
 - 019: Create ingestion CLI
 - 020: Implement inbox walker
+- 021: Detect MIME type and file kind
+- 022: Create file registration pipeline
 
 
 
@@ -51,3 +53,5 @@ Last updated: 2026-08-11 02:06
 - Created project skeleton in family-brain directory with git tracking and ignore rules.
 - Block 019 added the `brain-ingest` CLI binary with a `scan` subcommand, tracing output, config loading, DB open/migrations, and graceful failure when the inbox is missing.
 - Block 020 added `walk_inbox` in `brain-core` using `walkdir`, skipping hidden files/dirs and temp/backup files, sorted output, plus a `scan --dry-run` flag that lists candidate files and logs the total count.
+- Block 021 added `file_type.rs` in `brain-core` with a `FileKind` enum (`document`, `photo`, `email`, `contact`, `unknown`) and `classify_file` for extension-based MIME and kind detection. `StoredFileResult` now carries `mime_type` and `file_kind`.
+- Block 022 added `registration.rs` with `register_files` (hash, store original, insert into `files` only if new, return file IDs) and `file_id_by_path`. The `scan` command now registers inbox files into the `household_documents` collection, logging imported/duplicate/skipped counts.
