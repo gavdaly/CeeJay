@@ -1,12 +1,14 @@
 # Family Brain Status
 
-Last completed block: 001
+Last completed block: 002
 Current phase: Phase 0
-Next block: 002
-Last updated: 2026-08-10 20:32
+Next block: 003
+Last updated: 2026-08-10 20:33
 
 ## Completed
 - 001: Initialize repository and status tracking
+- 002: Write locked MVP assumptions
+
 
 ## Blockers
 - None

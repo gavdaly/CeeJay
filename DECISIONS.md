@@ -1,22 +1,25 @@
 # Family Brain Architecture & Decision Log
 
-## Architecture Principles
+## Technical Assumptions & Locked MVP Rules
 
-1. **Local-First & Privacy**: All models run locally (via Ollama or local API server). Private family data must never leave the machine.
-2. **Immutability of Originals**: Original files imported into `data/originals` are never altered or overwritten by AI-generated content.
-3. **Separation of Pixel vs. Metadata**: Photo visual captions (from vision models like Moondream/LLaVA) describe pixel content only. EXIF, GPS, camera metadata, and date details are extracted separately.
-4. **Simple & Robust**: Simple working Rust code is preferred over overly complex abstraction layers.
+1. **Local-First & Privacy**: All models run locally (via Ollama or an OpenAI-compatible local server). Private family data must never leave the machine or be transmitted to external cloud APIs by default.
+2. **Model Selection & Fallbacks**:
+   - Default Chat Model: `gemma4` (configurable via TOML/env; supports fallbacks such as `gemma3`, `llama3.1`, `qwen2.5`).
+   - Default Vision Model: `moondream` (configurable via TOML/env; supports fallbacks such as `llava`).
+   - Default Embedding Model: `nomic-embed-text` (configurable via TOML/env).
+3. **Immutability of Originals**: Original files imported into `data/originals` are never altered or overwritten by AI-generated content or summaries.
+4. **Separation of Pixel Visuals vs. File Metadata**: Vision models only describe image pixels. EXIF data (date taken, GPS location, camera make/model) and filesystem metadata must be extracted separately using deterministic tools.
+5. **Apple Photos Scope**: Direct parsing of Apple `Photos.sqlite` is explicitly out of scope for the MVP to keep ingestion simple, portable, and non-fragile.
+6. **AnythingLLM Scope**: AnythingLLM is considered an optional prototype only, not the core architecture or backend system.
+7. **Locked MVP Tech Stack**:
+   - **Language**: Rust (Cargo Workspace)
+   - **Backend API**: Axum
+   - **Database**: SQLite
+   - **Keyword Search**: SQLite FTS5
+   - **Vector Search**: `sqlite-vec` (with optional fallback or upgrade paths)
+   - **Local Model Runtime**: Ollama (or OpenAI-compatible local HTTP endpoint)
+   - **OCR**: Tesseract CLI sidecar
+   - **HEIC Conversion**: `libheif` / `heif-convert` sidecar
+   - **Accounting Engine**: Firefly III via custom Rust MCP Accounting Server
+   - **Frontend UI**: Axum + HTMX dashboard
 
-## Decided Stack
-
-- **Language**: Rust (Cargo Workspace)
-- **Backend API**: Axum
-- **Database**: SQLite + FTS5
-- **Vector Storage**: `sqlite-vec` for MVP
-- **Local Model Server**: Ollama / OpenAI-compatible local server
-- **Default Chat Model**: `gemma4` (configurable, fallback to `gemma3`, `llama3.1`, or `qwen2.5`)
-- **Default Vision Model**: `moondream` (configurable, fallback to `llava`)
-- **Default Embedding Model**: `nomic-embed-text`
-- **OCR**: Tesseract CLI sidecar
-- **Accounting**: Firefly III integration via Rust MCP Accounting Server
-- **Frontend**: Axum + HTMX dashboard
