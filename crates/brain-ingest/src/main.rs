@@ -1,6 +1,9 @@
 use anyhow::Result;
-use brain_core::{Config, Database, FileStorageService, register_files, walk_inbox};
+use brain_core::{
+    Config, Database, FileStorageService, IngestionReport, register_files, walk_inbox,
+};
 use clap::{Parser, Subcommand};
+use std::path::PathBuf;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -68,7 +71,7 @@ async fn cmd_scan(config: &Config, dry_run: bool) -> Result<()> {
     info!(
         imported = report.imported,
         duplicates = report.duplicates,
-        skipped_errors = report.skipped_errors,
+        failed = report.failures.len(),
         "Registration complete"
     );
 
@@ -83,5 +86,29 @@ async fn cmd_scan(config: &Config, dry_run: bool) -> Result<()> {
         }
     }
 
+    for failure in &report.failures {
+        warn!(path = %failure.path, reason = %failure.reason, "Failed file");
+    }
+
+    let mut ingest_report = IngestionReport::new(files.len());
+    ingest_report.record_imported(report.imported);
+    ingest_report.record_duplicates(report.duplicates);
+    for failure in &report.failures {
+        ingest_report.record_failure(failure.path.clone(), failure.reason.clone());
+    }
+    ingest_report.finish();
+
+    let report_path = report_path(&config.storage.db_path);
+    ingest_report.write_to(&report_path)?;
+    println!("\n{}", ingest_report.summary_table());
+    info!(report = %report_path.display(), "Wrote ingestion report");
+
     Ok(())
+}
+
+fn report_path(db_path: &std::path::Path) -> PathBuf {
+    db_path
+        .parent()
+        .map(|parent| parent.join("last-ingest-report.json"))
+        .unwrap_or_else(|| PathBuf::from("last-ingest-report.json"))
 }

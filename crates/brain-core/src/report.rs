@@ -1,0 +1,125 @@
+use anyhow::{Context, Result};
+use serde::Serialize;
+use std::path::Path;
+
+/// A single file that failed to register during ingestion.
+#[derive(Debug, Clone, Serialize, PartialEq)]
+pub struct IngestFailure {
+    pub path: String,
+    pub reason: String,
+}
+
+/// Summarizes a full ingestion run: what was discovered, what was imported,
+/// what already existed, and what failed (with reasons).
+#[derive(Debug, Clone, Serialize)]
+pub struct IngestionReport {
+    pub started_at: String,
+    pub finished_at: String,
+    pub discovered: usize,
+    pub imported: usize,
+    pub duplicates: usize,
+    pub failed: usize,
+    pub failures: Vec<IngestFailure>,
+}
+
+impl IngestionReport {
+    pub fn new(discovered: usize) -> Self {
+        Self {
+            started_at: chrono::Utc::now().to_rfc3339(),
+            finished_at: String::new(),
+            discovered,
+            imported: 0,
+            duplicates: 0,
+            failed: 0,
+            failures: Vec::new(),
+        }
+    }
+
+    pub fn record_imported(&mut self, count: usize) {
+        self.imported += count;
+    }
+
+    pub fn record_duplicates(&mut self, count: usize) {
+        self.duplicates += count;
+    }
+
+    pub fn record_failure(&mut self, path: String, reason: String) {
+        self.failures.push(IngestFailure { path, reason });
+        self.failed += 1;
+    }
+
+    pub fn finish(&mut self) {
+        self.finished_at = chrono::Utc::now().to_rfc3339();
+    }
+
+    /// Write the report as pretty JSON to `path`, creating parent directories.
+    pub fn write_to(&self, path: &Path) -> Result<()> {
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).with_context(|| {
+                format!("Failed to create report directory: {}", parent.display())
+            })?;
+        }
+        let json = serde_json::to_string_pretty(self).context("Failed to serialize ingestion report")?;
+        std::fs::write(path, json)
+            .with_context(|| format!("Failed to write ingestion report: {}", path.display()))?;
+        Ok(())
+    }
+
+    /// Render a human-readable summary table.
+    pub fn summary_table(&self) -> String {
+        format!(
+            "Ingestion summary\n\
+             ----------------\n\
+             {:<12} {}\n\
+             {:<12} {}\n\
+             {:<12} {}\n\
+             {:<12} {}\n\
+             {:<12} {}",
+            "Discovered:", self.discovered,
+            "Imported:", self.imported,
+            "Duplicates:", self.duplicates,
+            "Failed:", self.failed,
+            "Total:", self.imported + self.duplicates + self.failed,
+        )
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tempfile::tempdir;
+
+    #[test]
+    fn test_report_counts_and_serialization() {
+        let mut report = IngestionReport::new(4);
+        report.record_imported(2);
+        report.record_duplicates(1);
+        report.record_failure("a.txt".to_string(), "boom".to_string());
+        report.finish();
+
+        assert_eq!(report.discovered, 4);
+        assert_eq!(report.imported, 2);
+        assert_eq!(report.duplicates, 1);
+        assert_eq!(report.failed, 1);
+        assert!(!report.finished_at.is_empty());
+
+        let json = serde_json::to_string(&report).unwrap();
+        assert!(json.contains("\"imported\":2"));
+        assert!(json.contains("\"reason\":\"boom\""));
+    }
+
+    #[test]
+    fn test_report_write_to_file() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("db").join("last-ingest-report.json");
+        let mut report = IngestionReport::new(1);
+        report.record_imported(1);
+        report.finish();
+
+        report.write_to(&path).unwrap();
+        assert!(path.exists());
+        let parsed: serde_json::Value =
+            serde_json::from_str(&std::fs::read_to_string(&path).unwrap()).unwrap();
+        assert_eq!(parsed["imported"], 1);
+    }
+}

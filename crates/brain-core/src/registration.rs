@@ -3,6 +3,7 @@ use sqlx::{Pool, Sqlite};
 use std::path::Path;
 
 use crate::duplicates::{ImportResult, import_file};
+use crate::report::IngestFailure;
 use crate::storage::FileStorageService;
 
 #[derive(Debug, Clone)]
@@ -22,7 +23,7 @@ pub enum RegistrationResult {
 pub struct RegistrationReport {
     pub imported: usize,
     pub duplicates: usize,
-    pub skipped_errors: usize,
+    pub failures: Vec<IngestFailure>,
     pub files: Vec<RegistrationResult>,
 }
 
@@ -38,7 +39,7 @@ pub async fn register_files(
 ) -> Result<RegistrationReport> {
     let mut imported = 0usize;
     let mut duplicates = 0usize;
-    let mut skipped_errors = 0usize;
+    let mut failures = Vec::new();
     let mut files = Vec::with_capacity(paths.len());
 
     for path in paths {
@@ -60,8 +61,12 @@ pub async fn register_files(
                 }));
             }
             Err(err) => {
-                skipped_errors += 1;
+                let failure = IngestFailure {
+                    path: path.to_string_lossy().to_string(),
+                    reason: err.to_string(),
+                };
                 tracing::warn!(path = %path.display(), error = %err, "Failed to register file");
+                failures.push(failure);
             }
         }
     }
@@ -69,7 +74,7 @@ pub async fn register_files(
     Ok(RegistrationReport {
         imported,
         duplicates,
-        skipped_errors,
+        failures,
         files,
     })
 }
