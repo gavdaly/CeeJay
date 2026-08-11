@@ -12,7 +12,7 @@ async fn main() -> Result<()> {
     println!("========================================\n");
 
     // 1. Config loading check
-    print!("[1/3] Loading configuration... ");
+    print!("[1/4] Loading configuration... ");
     let config = match Config::load_default() {
         Ok(cfg) => {
             println!("✅ SUCCESS");
@@ -31,7 +31,7 @@ async fn main() -> Result<()> {
         }
     };
 
-    println!("\n[2/3] Checking required data directories...");
+    println!("\n[2/4] Checking required data directories...");
     let required_dirs = [
         ("Inbox Directory", &config.storage.inbox_dir),
         ("Originals Directory", &config.storage.originals_dir),
@@ -64,10 +64,10 @@ async fn main() -> Result<()> {
     }
 
     // 3. Ollama Connectivity Check
-    println!("\n[3/3] Checking Ollama model server connectivity...");
+    println!("\n[3/4] Checking Ollama model server connectivity...");
     let ollama_client = OllamaClient::new(&config.ollama.base_url, config.ollama.timeout_seconds);
 
-    match ollama_client.ping().await {
+    let is_ollama_online = match ollama_client.ping().await {
         Ok(version) => {
             println!("   - Ollama Ping [{}] : ✅ REACHABLE (v{})", ollama_client.base_url(), version);
             match ollama_client.list_models().await {
@@ -77,7 +77,6 @@ async fn main() -> Result<()> {
                         println!("       • {}", model);
                     }
 
-                    // Check configured models presence
                     let chat_found = models.iter().any(|m| m.contains(&config.models.chat_model));
                     let vision_found = models.iter().any(|m| m.contains(&config.models.vision_model));
                     let embed_found = models.iter().any(|m| m.contains(&config.models.embedding_model));
@@ -96,6 +95,7 @@ async fn main() -> Result<()> {
                     println!("   - Ollama List Models : ⚠️ FAILED ({:#})", err);
                 }
             }
+            true
         }
         Err(err) => {
             println!("   - Ollama Ping [{}] : ❌ UNREACHABLE", ollama_client.base_url());
@@ -104,7 +104,37 @@ async fn main() -> Result<()> {
             if subcommand == "check-ollama" {
                 missing_count += 1;
             }
+            false
         }
+    };
+
+    // 4. Embedding Check
+    println!("\n[4/4] Checking Embedding model endpoint...");
+    if subcommand == "check-embedding" || subcommand == "check-all" {
+        if is_ollama_online {
+            let test_phrase = "Family Brain vector embedding diagnostic phrase";
+            print!("   - Testing model '{}' with prompt... ", config.models.embedding_model);
+            match ollama_client.embed_text(&config.models.embedding_model, test_phrase).await {
+                Ok((vector, latency)) => {
+                    println!("✅ SUCCESS");
+                    println!("     • Vector Dimension : {} elements", vector.len());
+                    println!("     • Latency          : {:.2?}", latency);
+                    println!("     • First 3 Values   : {:?}", &vector[..vector.len().min(3)]);
+                }
+                Err(err) => {
+                    println!("❌ FAILED");
+                    println!("     Error Details: {:#}", err);
+                    println!("     👉 Ensure model is pulled: `ollama pull {}`", config.models.embedding_model);
+                    if subcommand == "check-embedding" {
+                        missing_count += 1;
+                    }
+                }
+            }
+        } else {
+            println!("   - ⚠️ SKIPPED (Ollama server is offline)");
+        }
+    } else {
+        println!("   - ℹ️ Skipped (use subcommand `check-embedding` to run specifically)");
     }
 
     println!("\n========================================");

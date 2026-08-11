@@ -1,6 +1,6 @@
 use anyhow::{Context, Result};
 use serde::{Deserialize, Serialize};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 #[derive(Debug, Clone)]
 pub struct OllamaClient {
@@ -23,6 +23,17 @@ pub struct OllamaModelItem {
 #[derive(Debug, Deserialize, Serialize)]
 pub struct OllamaTagsResponse {
     pub models: Vec<OllamaModelItem>,
+}
+
+#[derive(Debug, Serialize)]
+pub struct OllamaEmbeddingRequest {
+    pub model: String,
+    pub prompt: String,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OllamaEmbeddingResponse {
+    pub embedding: Vec<f32>,
 }
 
 impl OllamaClient {
@@ -83,4 +94,59 @@ impl OllamaClient {
 
         Ok(tags.models.into_iter().map(|m| m.name).collect())
     }
+
+    pub async fn embed_text(&self, model: &str, text: &str) -> Result<(Vec<f32>, Duration)> {
+        let url = format!("{}/api/embeddings", self.base_url);
+        let req_payload = OllamaEmbeddingRequest {
+            model: model.to_string(),
+            prompt: text.to_string(),
+        };
+
+        let start = Instant::now();
+        let resp = self
+            .client
+            .post(&url)
+            .json(&req_payload)
+            .send()
+            .await
+            .with_context(|| format!("Failed to request embeddings from Ollama at {}", url))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_text = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Ollama embeddings API error (status {}): {}", status, err_text);
+        }
+
+
+        let res: OllamaEmbeddingResponse = resp
+            .json()
+            .await
+            .context("Failed to parse embedding response JSON")?;
+
+        let elapsed = start.elapsed();
+        Ok((res.embedding, elapsed))
+    }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_ollama_client_init() {
+        let client = OllamaClient::new("http://localhost:11434/", 30);
+        assert_eq!(client.base_url(), "http://localhost:11434");
+    }
+
+    #[test]
+    fn test_embedding_request_serialization() {
+        let req = OllamaEmbeddingRequest {
+            model: "nomic-embed-text".to_string(),
+            prompt: "test prompt".to_string(),
+        };
+        let json = serde_json::to_string(&req).expect("serialization failed");
+        assert!(json.contains("nomic-embed-text"));
+        assert!(json.contains("test prompt"));
+    }
+}
+

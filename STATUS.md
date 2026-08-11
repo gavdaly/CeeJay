@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 009
+Last completed block: 010
 Current phase: Phase 1 — Local Services and Model Connectivity
-Next block: 010
-Last updated: 2026-08-10 20:36
+Next block: 011
+Last updated: 2026-08-10 20:37
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -15,6 +15,8 @@ Last updated: 2026-08-10 20:36
 - 007: Create Docker Compose skeleton
 - 008: Document model pulling commands
 - 009: Build Ollama connectivity checker
+- 010: Build embedding connectivity checker
+
 
 
 
