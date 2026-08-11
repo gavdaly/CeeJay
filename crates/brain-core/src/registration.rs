@@ -11,6 +11,8 @@ pub struct RegisteredFile {
     pub file_id: String,
     pub mime_type: String,
     pub file_kind: String,
+    pub collection: String,
+    pub original_path: std::path::PathBuf,
 }
 
 #[derive(Debug, Clone)]
@@ -50,6 +52,8 @@ pub async fn register_files(
                     file_id: stored.file_id,
                     mime_type: stored.mime_type,
                     file_kind: stored.file_kind,
+                    collection: collection.clone(),
+                    original_path: path.clone(),
                 }));
             }
             Ok(ImportResult::Duplicate(record)) => {
@@ -58,6 +62,8 @@ pub async fn register_files(
                     file_id: record.id,
                     mime_type: record.mime_type,
                     file_kind: record.file_kind,
+                    collection: collection.clone(),
+                    original_path: path.clone(),
                 }));
             }
             Err(err) => {

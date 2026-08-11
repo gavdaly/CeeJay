@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 053 (out of order; 025–052 remain)
-Current phase: Phase 8 — Dad-Friendly Dashboard (partially; Phase 3 onward unfinished)
-Next block: 025
-Last updated: 2026-08-11 02:30
+Last completed block: 025
+Current phase: Phase 4 — Document Ingestion
+Next block: 026
+Last updated: 2026-08-11 02:45
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -30,7 +30,8 @@ Last updated: 2026-08-11 02:30
 - 022: Create file registration pipeline
 - 023: Add ingestion report output
 - 024: Add collection tagging
-- 053: Scaffold web UI (completed out of order per user request; 025–052 not yet done)
+- 025: Ingest plain text and Markdown
+- 053: Scaffold web UI (completed out of order per user request; 026–052 not yet done)
 
 
 
@@ -61,3 +62,4 @@ Last updated: 2026-08-11 02:30
 - Block 023 added `report.rs` in `brain-core` with `IngestionReport` and `IngestFailure`. `RegistrationReport` now records per-file failure reasons instead of just a count. `scan` prints an ingestion summary table and writes `data/db/last-ingest-report.json`.
 - Block 024 added `collections.rs` in `brain-core` with `infer_collection`, mapping inbox subfolders (`legacy_emails`, `legacy_documents`, `legacy_photos`, `legacy_contacts`, `household_documents`, `household_photos`, `receipts`) to collections; unknown folders and the inbox root default to `household_documents`. `register_files` now takes per-file `(path, collection)` pairs, and `scan --dry-run` prints each file's inferred collection.
 - Block 053 skipped ahead per user request. Added `brain-web` binary (Axum 0.8) with a server-rendered base layout in `crates/brain-web/src/layout.rs` and nav for Home, Search, Photos, Documents, Contacts, Finance, Upload. Routes in `main.rs`; pages in `pages.rs`; static CSS at `assets/style.css` and vendored HTMX at `assets/htmx.min.js` (served locally, no CDN). Listens on `config/app.host:port` (default 127.0.0.1:8080). Verified: `cargo check` passes, all routes return 200, and the dashboard renders in a browser.
+- Block 025 added `text_parser.rs` in `brain-core` with `parse_text_document` (reads UTF-8 `.txt`/`.md`, infers title from Markdown H1 or filename stem, inserts into `documents`, indexes into FTS5 as `source_type=document`). Re-parsing the same file is idempotent (old `documents` row + FTS rows removed first). `RegisteredFile` now carries `collection` and `original_path`. `IngestionReport` gained `documents_parsed`. `scan` now parses and indexes registered documents, counting parse failures. Verified: `cargo check` passes, 38 tests pass, and a sample `.txt` + `.md` were searchable via FTS5 after `brain-ingest scan` (and stayed non-duplicated on rescan).

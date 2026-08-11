@@ -18,6 +18,7 @@ pub struct IngestionReport {
     pub discovered: usize,
     pub imported: usize,
     pub duplicates: usize,
+    pub documents_parsed: usize,
     pub failed: usize,
     pub failures: Vec<IngestFailure>,
 }
@@ -30,6 +31,7 @@ impl IngestionReport {
             discovered,
             imported: 0,
             duplicates: 0,
+            documents_parsed: 0,
             failed: 0,
             failures: Vec::new(),
         }
@@ -41,6 +43,10 @@ impl IngestionReport {
 
     pub fn record_duplicates(&mut self, count: usize) {
         self.duplicates += count;
+    }
+
+    pub fn record_documents_parsed(&mut self, count: usize) {
+        self.documents_parsed += count;
     }
 
     pub fn record_failure(&mut self, path: String, reason: String) {
@@ -74,10 +80,12 @@ impl IngestionReport {
              {:<12} {}\n\
              {:<12} {}\n\
              {:<12} {}\n\
+             {:<12} {}\n\
              {:<12} {}",
             "Discovered:", self.discovered,
             "Imported:", self.imported,
             "Duplicates:", self.duplicates,
+            "Documents parsed:", self.documents_parsed,
             "Failed:", self.failed,
             "Total:", self.imported + self.duplicates + self.failed,
         )

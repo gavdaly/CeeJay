@@ -136,7 +136,6 @@ Next to execute, in numbered order.
 
 | Block | Title | File |
 |-------|-------|------|
-| `025` | Ingest plain text and Markdown | [025](blocks/todo/025-ingest-plain-text-and-markdown.md) |
 | `026` | Ingest PDF with fallback | [026](blocks/todo/026-ingest-pdf-with-fallback.md) |
 | `027` | Ingest DOCX with fallback | [027](blocks/todo/027-ingest-docx-with-fallback.md) |
 | `028` | Ingest CSV and JSON documents | [028](blocks/todo/028-ingest-csv-and-json-documents.md) |
@@ -269,6 +268,12 @@ Completed blocks.
 | `022` | Create file registration pipeline | [022](blocks/done/022-create-file-registration-pipeline.md) |
 | `023` | Add ingestion report output | [023](blocks/done/023-add-ingestion-report-output.md) |
 | `024` | Add collection tagging | [024](blocks/done/024-add-collection-tagging.md) |
+
+### Phase 4 — Document Ingestion
+
+| Block | Title | File |
+|-------|-------|------|
+| `025` | Ingest plain text and Markdown | [025](blocks/done/025-ingest-plain-text-and-markdown.md) |
 
 ### Phase 8 — Dad-Friendly Dashboard
 

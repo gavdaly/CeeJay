@@ -10,6 +10,7 @@ pub mod registration;
 pub mod report;
 pub mod search_index;
 pub mod storage;
+pub mod text_parser;
 pub mod vector;
 
 pub use config::Config;
@@ -24,6 +25,7 @@ pub use registration::{RegisteredFile, RegistrationReport, RegistrationResult, f
 pub use report::{IngestionReport, IngestFailure};
 pub use search_index::{SearchIndex, SearchIndexRow, SearchResultRow};
 pub use storage::{FileStorageService, StoredFileResult};
+pub use text_parser::{DocumentRecord, is_text_extension, parse_text_document, title_from_filename};
 pub use vector::{InMemoryVectorStore, VectorMatch, VectorRecord, VectorStore};
 
 

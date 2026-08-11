@@ -1,7 +1,7 @@
 use anyhow::Result;
 use brain_core::{
-    Config, Database, FileStorageService, IngestionReport, infer_collection, register_files,
-    walk_inbox,
+    Config, Database, FileStorageService, IngestionReport, infer_collection, parse_text_document,
+    register_files, walk_inbox,
 };
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -92,14 +92,14 @@ async fn cmd_scan(config: &Config, dry_run: bool) -> Result<()> {
         }
     }
 
-    for failure in &report.failures {
-        warn!(path = %failure.path, reason = %failure.reason, "Failed file");
-    }
-
     let mut ingest_report = IngestionReport::new(files.len());
     ingest_report.record_imported(report.imported);
     ingest_report.record_duplicates(report.duplicates);
+
+    index_documents(&db, &report.files, &mut ingest_report).await;
+
     for failure in &report.failures {
+        warn!(path = %failure.path, reason = %failure.reason, "Failed file");
         ingest_report.record_failure(failure.path.clone(), failure.reason.clone());
     }
     ingest_report.finish();
@@ -117,4 +117,58 @@ fn report_path(db_path: &std::path::Path) -> PathBuf {
         .parent()
         .map(|parent| parent.join("last-ingest-report.json"))
         .unwrap_or_else(|| PathBuf::from("last-ingest-report.json"))
+}
+
+/// Parse registered documents (plain text and Markdown) into the `documents`
+/// table and the FTS5 search index. Non-document files are skipped; parse
+/// failures are recorded on the ingestion report.
+async fn index_documents(
+    db: &Database,
+    files: &[brain_core::RegistrationResult],
+    ingest_report: &mut IngestionReport,
+) {
+    let mut parsed = 0usize;
+
+    for file in files {
+        let registered = match file {
+            brain_core::RegistrationResult::Imported(f) | brain_core::RegistrationResult::Duplicate(f) => f,
+        };
+        if registered.file_kind != "document" {
+            continue;
+        }
+
+        match parse_text_document(
+            db.pool(),
+            &registered.original_path,
+            &registered.file_id,
+            &registered.collection,
+        )
+        .await
+        {
+            Ok(Some(doc)) => {
+                parsed += 1;
+                info!(
+                    document_id = %doc.id,
+                    file_id = %doc.file_id,
+                    title = %doc.title,
+                    format = %doc.format,
+                    "Indexed document"
+                );
+            }
+            Ok(None) => {}
+            Err(err) => {
+                warn!(
+                    path = %registered.original_path.display(),
+                    error = %err,
+                    "Failed to parse document"
+                );
+                ingest_report.record_failure(
+                    registered.original_path.to_string_lossy().to_string(),
+                    err.to_string(),
+                );
+            }
+        }
+    }
+
+    ingest_report.record_documents_parsed(parsed);
 }
