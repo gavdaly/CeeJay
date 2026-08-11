@@ -1,8 +1,11 @@
 pub mod config;
+pub mod db;
 pub mod ollama;
 
 pub use config::Config;
+pub use db::Database;
 pub use ollama::OllamaClient;
+
 
 
 pub fn init_core() -> &'static str {
