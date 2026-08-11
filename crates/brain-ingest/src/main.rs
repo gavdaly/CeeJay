@@ -1,7 +1,7 @@
 use anyhow::Result;
 use brain_core::{
-    Config, Database, FileStorageService, IngestionReport, infer_collection, is_csv_extension,
-    is_docx_extension, is_json_extension, is_pdf_extension, parse_docx_document,
+    Config, Database, FileStorageService, IngestionReport, chunk_and_store_document, infer_collection,
+    is_csv_extension, is_docx_extension, is_json_extension, is_pdf_extension, parse_docx_document,
     parse_pdf_document, parse_structured_document, parse_text_document, register_files, walk_inbox,
 };
 use clap::{Parser, Subcommand};
@@ -127,7 +127,9 @@ fn report_path(db_path: &std::path::Path) -> PathBuf {
 /// and JSON files use the structured parser (searchable text is extracted,
 /// malformed ones are flagged `needs_parser_upgrade`); everything else is
 /// treated as plain text or Markdown. Non-document files are skipped; parse
-/// failures are recorded on the ingestion report.
+/// failures are recorded on the ingestion report. Successfully parsed
+/// documents are also split into searchable chunks stored in the `chunks`
+/// table (see `chunk_and_store_document`).
 async fn index_documents(
     db: &Database,
     files: &[brain_core::RegistrationResult],
@@ -136,6 +138,7 @@ async fn index_documents(
     let mut parsed = 0usize;
     let mut needing_ocr = 0usize;
     let mut needing_parser_upgrade = 0usize;
+    let mut chunks_created = 0usize;
 
     for file in files {
         let registered = match file {
@@ -208,6 +211,27 @@ async fn index_documents(
                         format = %doc.format,
                         "Indexed document"
                     );
+                    match chunk_and_store_document(db.pool(), &doc).await {
+                        Ok(stored) => {
+                            chunks_created += stored.len();
+                            info!(
+                                document_id = %doc.id,
+                                chunks = stored.len(),
+                                "Chunked document"
+                            );
+                        }
+                        Err(err) => {
+                            warn!(
+                                path = %registered.original_path.display(),
+                                error = %err,
+                                "Failed to chunk document"
+                            );
+                            ingest_report.record_failure(
+                                registered.original_path.to_string_lossy().to_string(),
+                                err.to_string(),
+                            );
+                        }
+                    }
                 }
             }
             Ok(None) => {}
@@ -228,4 +252,5 @@ async fn index_documents(
     ingest_report.record_documents_parsed(parsed);
     ingest_report.record_documents_needing_ocr(needing_ocr);
     ingest_report.record_documents_needing_parser_upgrade(needing_parser_upgrade);
+    ingest_report.record_chunks_created(chunks_created);
 }

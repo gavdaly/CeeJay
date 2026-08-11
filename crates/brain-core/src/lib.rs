@@ -1,3 +1,4 @@
+pub mod chunking;
 pub mod collections;
 pub mod config;
 pub mod db;
@@ -17,6 +18,10 @@ pub mod text_parser;
 pub mod vector;
 
 pub use config::Config;
+pub use chunking::{
+    DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, TextChunk, chunk_and_store_document, chunk_text,
+    delete_chunks_for_file, delete_source_chunks, store_chunks,
+};
 pub use collections::{KNOWN_COLLECTIONS, infer_collection};
 pub use db::Database;
 pub use docx_parser::{extract_docx_text, is_docx_extension, parse_docx_document};
