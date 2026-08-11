@@ -136,7 +136,6 @@ Next to execute, in numbered order.
 
 | Block | Title | File |
 |-------|-------|------|
-| `017` | Implement file storage service | [017](blocks/todo/017-implement-file-storage-service.md) |
 | `018` | Implement hashing and duplicate detection | [018](blocks/todo/018-implement-hashing-and-duplicate-detection.md) |
 
 ### Phase 3 — Ingestion Foundation
@@ -275,6 +274,7 @@ Completed blocks.
 | `014` | Create initial schema migration | [014](blocks/done/014-create-initial-schema-migration.md) |
 | `015` | Add FTS5 search index | [015](blocks/done/015-add-fts5-search-index.md) |
 | `016` | Add vector storage strategy | [016](blocks/done/016-add-vector-storage-strategy.md) |
+| `017` | Implement file storage service | [017](blocks/done/017-implement-file-storage-service.md) |
 
 ## Future
 
