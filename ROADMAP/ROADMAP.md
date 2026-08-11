@@ -132,12 +132,6 @@ Work one block at a time; update `STATUS.md` after each block.
 
 Next to execute, in numbered order.
 
-### Phase 4 — Document Ingestion
-
-| Block | Title | File |
-|-------|-------|------|
-| `030` | Connect chunks to FTS5 | [030](blocks/todo/030-connect-chunks-to-fts5.md) |
-
 ### Phase 5 — Email and Contact Ingestion
 
 | Block | Title | File |
@@ -274,6 +268,7 @@ Completed blocks.
 | `027` | Ingest DOCX with fallback | [027](blocks/done/027-ingest-docx-with-fallback.md) |
 | `028` | Ingest CSV and JSON documents | [028](blocks/done/028-ingest-csv-and-json-documents.md) |
 | `029` | Implement chunking service | [029](blocks/done/029-implement-chunking-service.md) |
+| `030` | Connect chunks to FTS5 | [030](blocks/done/030-connect-chunks-to-fts5.md) |
 
 ### Phase 8 — Dad-Friendly Dashboard
 

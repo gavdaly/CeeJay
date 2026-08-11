@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use sqlx::{Pool, Sqlite};
 use uuid::Uuid;
 
+use crate::search_index::SearchIndex;
 use crate::text_parser::DocumentRecord;
 
 /// MVP target size for a single chunk in characters (~700 tokens).
@@ -121,9 +122,13 @@ pub async fn store_chunks(pool: &Pool<Sqlite>, chunks: &[TextChunk]) -> Result<(
 }
 
 /// Split a parsed document's body into chunks and store them in the `chunks`
-/// table, preserving the document's source metadata on every chunk. Existing
-/// chunks for the file are replaced first, keeping rescans idempotent. Returns
-/// the stored chunks (empty when the document has no text).
+/// table, preserving the document's source metadata on every chunk. Every chunk
+/// is also indexed into the FTS5 `search_index` (as `source_type = "chunk"`)
+/// so chunk text is keyword-searchable. Existing chunks and their FTS rows for
+/// the file are replaced first, keeping rescans idempotent. Once a document's
+/// full body lives in indexed chunks, its redundant whole-document FTS row is
+/// removed so a keyword search returns exactly one entry per occurrence.
+/// Returns the stored chunks (empty when the document has no text).
 pub async fn chunk_and_store_document(
     pool: &Pool<Sqlite>,
     doc: &DocumentRecord,
@@ -150,8 +155,11 @@ pub async fn chunk_and_store_document(
         })
         .collect();
 
+    SearchIndex::delete_chunks_for_file(pool, &doc.file_id).await?;
     delete_chunks_for_file(pool, &doc.file_id).await?;
     store_chunks(pool, &records).await?;
+    SearchIndex::index_chunks(pool, &records).await?;
+    SearchIndex::delete_source(pool, "document", &doc.id).await?;
     Ok(records)
 }
 
@@ -323,5 +331,108 @@ mod tests {
         let empty = DocumentRecord { body: String::new(), ..doc };
         let stored = chunk_and_store_document(db.pool(), &empty).await.unwrap();
         assert!(stored.is_empty());
+    }
+
+    #[tokio::test]
+    async fn test_chunks_are_keyword_searchable() {
+        let dir = tempdir().unwrap();
+        let paragraph = "Grandma's memoirs about growing up in Galway with six sisters and a bakery. ";
+        let (db, file_id, file) = register_long_text_file(&dir, &paragraph.repeat(300)).await;
+
+        let doc = crate::text_parser::parse_text_document(
+            db.pool(),
+            &file,
+            &file_id,
+            "household_documents",
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        let stored = chunk_and_store_document(db.pool(), &doc).await.unwrap();
+        assert!(stored.len() >= 2);
+
+        let results = crate::search_index::SearchIndex::search_fts(db.pool(), "Galway", None, 100)
+            .await
+            .unwrap();
+
+        assert!(!results.is_empty());
+        assert_eq!(
+            results.iter().filter(|r| r.source_type == "chunk").count(),
+            results.len()
+        );
+        for result in &results {
+            assert_eq!(result.collection, "household_documents");
+            assert_eq!(result.title, "memoirs");
+        }
+    }
+
+    #[tokio::test]
+    async fn test_rechunk_keeps_fts_rows_in_sync() {
+        let dir = tempdir().unwrap();
+        let paragraph = "A long family story repeated many times over for chunking. ";
+        let (db, file_id, file) = register_long_text_file(&dir, &paragraph.repeat(300)).await;
+
+        let doc = crate::text_parser::parse_text_document(
+            db.pool(),
+            &file,
+            &file_id,
+            "household_documents",
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        let first = chunk_and_store_document(db.pool(), &doc).await.unwrap();
+        assert!(first.len() >= 2);
+
+        let second = chunk_and_store_document(db.pool(), &doc).await.unwrap();
+
+        let fts_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM search_index WHERE source_type = 'chunk'
+             AND source_id IN (SELECT id FROM chunks WHERE file_id = ?)",
+        )
+        .bind(&file_id)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+
+        assert_eq!(fts_count, second.len() as i64);
+        assert!(fts_count >= 2);
+    }
+
+    #[tokio::test]
+    async fn test_chunking_removes_whole_document_fts_row() {
+        let dir = tempdir().unwrap();
+        let paragraph = "A long family story repeated many times over for chunking. ";
+        let (db, file_id, file) = register_long_text_file(&dir, &paragraph.repeat(300)).await;
+
+        let doc = crate::text_parser::parse_text_document(
+            db.pool(),
+            &file,
+            &file_id,
+            "household_documents",
+        )
+        .await
+        .unwrap()
+        .unwrap();
+
+        let doc_rows: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM search_index WHERE source_type = 'document'")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(doc_rows, 1);
+
+        chunk_and_store_document(db.pool(), &doc).await.unwrap();
+
+        let doc_rows_after: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM search_index WHERE source_type = 'document' AND source_id = ?",
+        )
+        .bind(&doc.id)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(doc_rows_after, 0);
     }
 }

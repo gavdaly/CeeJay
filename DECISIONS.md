@@ -27,5 +27,6 @@
    - The `VectorStore` trait defines standard `upsert`, `search`, and `delete_by_source` operations.
    - `sqlite-vec` is designated for SQLite vector persistence.
    - `InMemoryVectorStore` provides an in-memory exact cosine similarity search fallback to ensure execution is unblocked even without external C-extensions compiled.
+9. **Keyword Search Granularity (Block 030)**: Searchable text units are chunks, not whole documents. Every chunk is indexed into the FTS5 `search_index` as `source_type = "chunk"` with its own `source_id` (chunk id), document title, and collection. Once a document's full body has been chunked and indexed, its redundant whole-document FTS row is removed so a keyword search returns exactly one entry per occurrence (no duplicate matches between a document and its chunks). This keeps RAG citations at chunk granularity.
 
 

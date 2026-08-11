@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 029
+Last completed block: 030
 Current phase: Phase 4 — Document Ingestion
-Next block: 030
-Last updated: 2026-08-11 02:58
+Next block: 031
+Last updated: 2026-08-11 03:05
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -35,6 +35,7 @@ Last updated: 2026-08-11 02:58
 - 027: Ingest DOCX with fallback
 - 028: Ingest CSV and JSON documents
 - 029: Implement chunking service
+- 030: Connect chunks to FTS5
 - 053: Scaffold web UI (completed out of order per user request; 026–052 not yet done)
 
 
@@ -71,3 +72,4 @@ Last updated: 2026-08-11 02:58
 - Block 027 added `docx_parser.rs` in `brain-core` (depends on `zip` 2.4 and `quick-xml` 0.37). `extract_docx_text` opens `.docx` as a ZIP archive, reads `word/document.xml`, and pulls visible text out of `<w:t>` elements (newline per `<w:p>`). `parse_docx_document` inserts successful DOCX files as `format=docx`, `status=indexed` and indexes them into FTS5; malformed or textless files are recorded with `status=needs_parser_upgrade` (partial metadata, not indexed) so ingestion never blocks. Idempotent rescans. `IngestionReport` gained `documents_needing_parser_upgrade`; `scan` now dispatches PDF → PDF parser, DOCX → DOCX parser, everything else → text parser. Verified: `cargo check` passes, 47 tests pass (5 new), and a live scan indexed a sample DOCX (searchable via FTS5) while flagging a broken DOCX as `needs_parser_upgrade`; rescan was idempotent.
 - Block 028 added `structured_parser.rs` in `brain-core` (depends on `csv` 1.3). `parse_csv_to_text` renders CSV rows as ` | `-joined lines with the header row first (quoted fields handled by the csv crate); `parse_json_to_text` turns top-level JSON objects into `key: value` lines (nested values summarized) and pretty-prints anything else. `parse_structured_document` inserts `.csv`/`.json` as `format=csv|json`, `status=indexed` and indexes into FTS5; malformed files are recorded as `needs_parser_upgrade`. Files larger than 1 MB are truncated to the first 1 MB for MVP. Idempotent rescans. `scan` now dispatches CSV/JSON to the structured parser; `cargo check` passes, 57 tests pass (10 new), and a live scan indexed a sample CSV + JSON (both searchable via FTS5).
 - Block 029 added `chunking.rs` in `brain-core` with `chunk_text` (overlapping character-window splitting; ~2500 chars target, ~100 chars overlap, boundaries prefer paragraph/line breaks; char-based slicing so UTF-8 is safe), the `TextChunk` struct (preserves `source_type`, `source_id`, `file_id`, `chunk_index`, `title`, `body`, `collection`), `store_chunks`, `delete_chunks_for_file`/`delete_source_chunks`, and `chunk_and_store_document` (idempotent: deletes old chunks for the file first, then inserts into the `chunks` table). `IngestionReport` gained `chunks_created`; `brain-ingest scan` now chunks every successfully indexed document and counts failures. Verified: `cargo check` passes, 65 tests pass (8 new), and a live 26,700-char `memoirs.txt` produced 12 chunk rows (sized ≤ 2500 chars) with 0 orphaned chunks after an idempotent rescan.
+- Block 030 connected chunks to FTS5. `SearchIndex::index_chunks` now inserts one `search_index` row per chunk (`source_type="chunk"`, `source_id` = chunk id, document title, collection, chunk body); `SearchIndex::delete_chunks_for_file` removes stale chunk FTS rows before re-chunking so reindexing stays idempotent (0 orphaned FTS rows). `chunk_and_store_document` now runs delete-FTS → delete-chunks-table → store → index-chunks, and removes the redundant whole-document FTS row once its full body lives in indexed chunks (decision #9 in `DECISIONS.md`). Verified: `cargo check` passes, 68 tests pass (3 new), and a live scan indexed 14 chunks across `addresses.csv`/`grandma.json`/`memoirs.txt`, all keyword-searchable via FTS5 (e.g. `MATCH 'Galway'` returns chunk rows with `<b>` snippets); rescan stays at 14 chunks with no orphans.

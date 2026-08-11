@@ -1,6 +1,8 @@
 use anyhow::{Context, Result};
 use sqlx::{Pool, Sqlite};
 
+use crate::chunking::TextChunk;
+
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchIndexRow {
     pub source_type: String,
@@ -50,6 +52,43 @@ impl SearchIndex {
             .await
             .context("Failed to delete source from FTS5 search_index")?;
 
+        Ok(())
+    }
+
+    /// Delete the FTS rows for every chunk belonging to `file_id`. Chunk ids
+    /// are regenerated on every re-chunk, so this runs before re-chunking to
+    /// avoid stale entries accumulating in `search_index`.
+    pub async fn delete_chunks_for_file(pool: &Pool<Sqlite>, file_id: &str) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM search_index WHERE source_type = 'chunk'
+             AND source_id IN (SELECT id FROM chunks WHERE file_id = ?)",
+        )
+        .bind(file_id)
+        .execute(pool)
+        .await
+        .context("Failed to delete chunk rows from FTS5 search_index")?;
+
+        Ok(())
+    }
+
+    /// Insert one FTS row per chunk so chunks are keyword-searchable. The chunk
+    /// carries its own `source_type = "chunk"` and `source_id` (its chunk id),
+    /// along with the document title and collection.
+    pub async fn index_chunks(pool: &Pool<Sqlite>, chunks: &[TextChunk]) -> Result<()> {
+        for chunk in chunks {
+            Self::index_row(
+                pool,
+                &SearchIndexRow {
+                    source_type: "chunk".to_string(),
+                    source_id: chunk.id.clone(),
+                    collection: chunk.collection.clone(),
+                    title: chunk.title.clone(),
+                    body: chunk.body.clone(),
+                },
+            )
+            .await
+            .with_context(|| format!("Failed to index chunk {}", chunk.id))?;
+        }
         Ok(())
     }
 
