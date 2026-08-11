@@ -1,8 +1,9 @@
 use anyhow::{Context, Result};
-use sha2::{Digest, Sha256};
 use std::fs;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+use crate::hashing;
 
 #[derive(Debug, Clone, PartialEq)]
 pub struct StoredFileResult {
@@ -30,11 +31,7 @@ impl FileStorageService {
     }
 
     pub fn compute_sha256<P: AsRef<Path>>(path: P) -> Result<String> {
-        let bytes = fs::read(path.as_ref())
-            .with_context(|| format!("Failed to read file for hashing: {}", path.as_ref().display()))?;
-        let mut hasher = Sha256::new();
-        hasher.update(&bytes);
-        Ok(format!("{:x}", hasher.finalize()))
+        hashing::sha256_hex(path)
     }
 
     pub fn store_original<P: AsRef<Path>>(&self, src_path: P) -> Result<StoredFileResult> {

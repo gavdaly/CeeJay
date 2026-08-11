@@ -1,5 +1,7 @@
 pub mod config;
 pub mod db;
+pub mod duplicates;
+pub mod hashing;
 pub mod ollama;
 pub mod search_index;
 pub mod storage;
@@ -7,6 +9,8 @@ pub mod vector;
 
 pub use config::Config;
 pub use db::Database;
+pub use duplicates::{FileRecord, ImportResult, find_existing_by_sha256, import_file, register_file};
+pub use hashing::sha256_hex;
 pub use ollama::OllamaClient;
 pub use search_index::{SearchIndex, SearchIndexRow, SearchResultRow};
 pub use storage::{FileStorageService, StoredFileResult};

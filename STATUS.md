@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 017
+Last completed block: 018
 Current phase: Phase 2 — Core Database and Storage
-Next block: 018
-Last updated: 2026-08-10 21:51
+Next block: 019
+Last updated: 2026-08-10 22:05
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -23,6 +23,7 @@ Last updated: 2026-08-10 21:51
 - 015: Add FTS5 search index
 - 016: Add vector storage strategy
 - 017: Implement file storage service
+- 018: Implement hashing and duplicate detection
 
 
 
