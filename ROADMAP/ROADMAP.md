@@ -136,7 +136,6 @@ Next to execute, in numbered order.
 
 | Block | Title | File |
 |-------|-------|------|
-| `031` | Parse email files | [031](blocks/todo/031-parse-email-files.md) |
 | `032` | Extract email attachments | [032](blocks/todo/032-extract-email-attachments.md) |
 | `033` | Chunk and index emails | [033](blocks/todo/033-chunk-and-index-emails.md) |
 | `034` | Parse VCF contacts | [034](blocks/todo/034-parse-vcf-contacts.md) |
@@ -269,6 +268,12 @@ Completed blocks.
 | `028` | Ingest CSV and JSON documents | [028](blocks/done/028-ingest-csv-and-json-documents.md) |
 | `029` | Implement chunking service | [029](blocks/done/029-implement-chunking-service.md) |
 | `030` | Connect chunks to FTS5 | [030](blocks/done/030-connect-chunks-to-fts5.md) |
+
+### Phase 5 — Email and Contact Ingestion
+
+| Block | Title | File |
+|-------|-------|------|
+| `031` | Parse email files | [031](blocks/done/031-parse-email-files.md) |
 
 ### Phase 8 — Dad-Friendly Dashboard
 
