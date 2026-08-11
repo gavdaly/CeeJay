@@ -23,6 +23,8 @@ pub struct IngestionReport {
     pub documents_needing_parser_upgrade: usize,
     pub emails_parsed: usize,
     pub attachments_extracted: usize,
+    pub contacts_parsed: usize,
+    pub contacts_needing_parser_upgrade: usize,
     pub chunks_created: usize,
     pub failed: usize,
     pub failures: Vec<IngestFailure>,
@@ -41,6 +43,8 @@ impl IngestionReport {
             documents_needing_parser_upgrade: 0,
             emails_parsed: 0,
             attachments_extracted: 0,
+            contacts_parsed: 0,
+            contacts_needing_parser_upgrade: 0,
             chunks_created: 0,
             failed: 0,
             failures: Vec::new(),
@@ -73,6 +77,14 @@ impl IngestionReport {
 
     pub fn record_attachments_extracted(&mut self, count: usize) {
         self.attachments_extracted += count;
+    }
+
+    pub fn record_contacts_parsed(&mut self, count: usize) {
+        self.contacts_parsed += count;
+    }
+
+    pub fn record_contacts_needing_parser_upgrade(&mut self, count: usize) {
+        self.contacts_needing_parser_upgrade += count;
     }
 
     pub fn record_chunks_created(&mut self, count: usize) {
@@ -116,6 +128,8 @@ impl IngestionReport {
              {:<12} {}\n\
              {:<12} {}\n\
              {:<12} {}\n\
+             {:<12} {}\n\
+             {:<12} {}\n\
              {:<12} {}",
             "Discovered:", self.discovered,
             "Imported:", self.imported,
@@ -125,6 +139,8 @@ impl IngestionReport {
             "Docs needing parser upgrade:", self.documents_needing_parser_upgrade,
             "Emails parsed:", self.emails_parsed,
             "Attachments extracted:", self.attachments_extracted,
+            "Contacts parsed:", self.contacts_parsed,
+            "Contacts needing parser upgrade:", self.contacts_needing_parser_upgrade,
             "Chunks created:", self.chunks_created,
             "Failed:", self.failed,
             "Total:", self.imported + self.duplicates + self.failed,
