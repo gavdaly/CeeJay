@@ -12,6 +12,7 @@ pub mod registration;
 pub mod report;
 pub mod search_index;
 pub mod storage;
+pub mod structured_parser;
 pub mod text_parser;
 pub mod vector;
 
@@ -29,6 +30,10 @@ pub use registration::{RegisteredFile, RegistrationReport, RegistrationResult, f
 pub use report::{IngestionReport, IngestFailure};
 pub use search_index::{SearchIndex, SearchIndexRow, SearchResultRow};
 pub use storage::{FileStorageService, StoredFileResult};
+pub use structured_parser::{
+    is_csv_extension, is_json_extension, parse_csv_to_text, parse_json_to_text,
+    parse_structured_document,
+};
 pub use text_parser::{DocumentRecord, is_text_extension, parse_text_document, title_from_filename};
 pub use vector::{InMemoryVectorStore, VectorMatch, VectorRecord, VectorStore};
 

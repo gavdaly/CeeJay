@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 027
+Last completed block: 028
 Current phase: Phase 4 — Document Ingestion
-Next block: 028
-Last updated: 2026-08-10 22:50
+Next block: 029
+Last updated: 2026-08-11 02:52
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -33,6 +33,7 @@ Last updated: 2026-08-10 22:50
 - 025: Ingest plain text and Markdown
 - 026: Ingest PDF with fallback
 - 027: Ingest DOCX with fallback
+- 028: Ingest CSV and JSON documents
 - 053: Scaffold web UI (completed out of order per user request; 026–052 not yet done)
 
 
@@ -67,3 +68,4 @@ Last updated: 2026-08-10 22:50
 - Block 025 added `text_parser.rs` in `brain-core` with `parse_text_document` (reads UTF-8 `.txt`/`.md`, infers title from Markdown H1 or filename stem, inserts into `documents`, indexes into FTS5 as `source_type=document`). Re-parsing the same file is idempotent (old `documents` row + FTS rows removed first). `RegisteredFile` now carries `collection` and `original_path`. `IngestionReport` gained `documents_parsed`. `scan` now parses and indexes registered documents, counting parse failures. Verified: `cargo check` passes, 38 tests pass, and a sample `.txt` + `.md` were searchable via FTS5 after `brain-ingest scan` (and stayed non-duplicated on rescan).
 - Block 026 added `pdf_parser.rs` in `brain-core` (depends on `pdf-extract` 0.12). `parse_pdf_document` extracts the text layer; successful PDFs are inserted into `documents` as `format=pdf`, `status=indexed` and indexed into FTS5; failed or textless PDFs are recorded with `status=needs_ocr` (partial metadata, body empty, not indexed) so ingestion never blocks. Idempotent rescans (old rows removed first). `IngestionReport` gained `documents_needing_ocr`; `scan` dispatches PDFs to the PDF parser and everything else to the text parser. Verified: `cargo check` passes, 42 tests pass, and a live scan indexed a text PDF (searchable via FTS5) while flagging a garbage PDF as `needs_ocr`.
 - Block 027 added `docx_parser.rs` in `brain-core` (depends on `zip` 2.4 and `quick-xml` 0.37). `extract_docx_text` opens `.docx` as a ZIP archive, reads `word/document.xml`, and pulls visible text out of `<w:t>` elements (newline per `<w:p>`). `parse_docx_document` inserts successful DOCX files as `format=docx`, `status=indexed` and indexes them into FTS5; malformed or textless files are recorded with `status=needs_parser_upgrade` (partial metadata, not indexed) so ingestion never blocks. Idempotent rescans. `IngestionReport` gained `documents_needing_parser_upgrade`; `scan` now dispatches PDF → PDF parser, DOCX → DOCX parser, everything else → text parser. Verified: `cargo check` passes, 47 tests pass (5 new), and a live scan indexed a sample DOCX (searchable via FTS5) while flagging a broken DOCX as `needs_parser_upgrade`; rescan was idempotent.
+- Block 028 added `structured_parser.rs` in `brain-core` (depends on `csv` 1.3). `parse_csv_to_text` renders CSV rows as ` | `-joined lines with the header row first (quoted fields handled by the csv crate); `parse_json_to_text` turns top-level JSON objects into `key: value` lines (nested values summarized) and pretty-prints anything else. `parse_structured_document` inserts `.csv`/`.json` as `format=csv|json`, `status=indexed` and indexes into FTS5; malformed files are recorded as `needs_parser_upgrade`. Files larger than 1 MB are truncated to the first 1 MB for MVP. Idempotent rescans. `scan` now dispatches CSV/JSON to the structured parser; `cargo check` passes, 57 tests pass (10 new), and a live scan indexed a sample CSV + JSON (both searchable via FTS5).

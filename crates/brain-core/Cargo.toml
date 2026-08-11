@@ -29,6 +29,7 @@ walkdir = { workspace = true }
 pdf-extract = "0.12.0"
 zip = { workspace = true }
 quick-xml = { workspace = true }
+csv = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

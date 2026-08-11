@@ -36,4 +36,5 @@ chrono = { version = "0.4", features = ["serde"] }
 walkdir = "2.5"
 zip = "2.4"
 quick-xml = "0.37"
+csv = "1.3"
 
