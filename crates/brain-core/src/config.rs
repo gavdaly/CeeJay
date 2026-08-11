@@ -72,9 +72,31 @@ impl Config {
         let path = path.as_ref();
         let content = fs::read_to_string(path)
             .with_context(|| format!("Failed to read configuration file at path: {}", path.display()))?;
-        let config: Config = toml::from_str(&content)
+        let mut config: Config = toml::from_str(&content)
             .with_context(|| format!("Failed to parse configuration TOML file at path: {}", path.display()))?;
+        config.apply_env_overrides()?;
         Ok(config)
+    }
+
+    fn apply_env_overrides(&mut self) -> Result<()> {
+        if let Ok(host) = std::env::var("APP_HOST") {
+            self.app.host = host;
+        }
+        if let Ok(port) = std::env::var("APP_PORT") {
+            self.app.port = port
+                .parse()
+                .with_context(|| format!("Invalid APP_PORT: {}", port))?;
+        }
+        if let Ok(env) = std::env::var("APP_ENV") {
+            self.app.env = env;
+        }
+        if let Ok(url) = std::env::var("OLLAMA_BASE_URL") {
+            self.ollama.base_url = url;
+        }
+        if let Ok(url) = std::env::var("FIREFLY_URL") {
+            self.accounting.firefly_url = url;
+        }
+        Ok(())
     }
 
     pub fn load_default() -> Result<Self> {
@@ -103,5 +125,17 @@ mod tests {
         assert_eq!(config.models.chat_model, "gemma4");
         assert_eq!(config.models.vision_model, "moondream");
         assert_eq!(config.models.embedding_model, "nomic-embed-text");
+    }
+
+    #[test]
+    fn test_env_overrides() {
+        let previous = std::env::var("APP_HOST").ok();
+        std::env::set_var("APP_HOST", "0.0.0.0");
+        let config = Config::load_default().expect("Failed to load default config in test");
+        assert_eq!(config.app.host, "0.0.0.0");
+        match previous {
+            Some(value) => std::env::set_var("APP_HOST", value),
+            None => std::env::remove_var("APP_HOST"),
+        }
     }
 }

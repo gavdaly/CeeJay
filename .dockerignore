@@ -1,0 +1,12 @@
+target
+data
+.git
+.github
+docs
+ROADMAP
+*.md
+.env
+.env.local
+*.pem
+*.key
+.DS_Store
