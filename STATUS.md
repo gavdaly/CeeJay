@@ -1,8 +1,8 @@
 # Family Brain Status
 
-Last completed block: 011
-Current phase: Phase 1 — Local Services and Model Connectivity
-Next block: 012
+Last completed block: 012
+Current phase: Phase 2 — Core Database and Storage
+Next block: 013
 Last updated: 2026-08-10 20:38
 
 ## Completed
@@ -17,6 +17,8 @@ Last updated: 2026-08-10 20:38
 - 009: Build Ollama connectivity checker
 - 010: Build embedding connectivity checker
 - 011: Build vision model connectivity checker
+- 012: Record Firefly III setup instructions
+
 
 
 
