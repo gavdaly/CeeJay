@@ -1,3 +1,4 @@
+pub mod collections;
 pub mod config;
 pub mod db;
 pub mod duplicates;
@@ -12,6 +13,7 @@ pub mod storage;
 pub mod vector;
 
 pub use config::Config;
+pub use collections::{KNOWN_COLLECTIONS, infer_collection};
 pub use db::Database;
 pub use duplicates::{FileRecord, ImportResult, find_existing_by_sha256, import_file, register_file};
 pub use file_type::{FileKind, classify_file};

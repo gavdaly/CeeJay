@@ -28,21 +28,21 @@ pub struct RegistrationReport {
 }
 
 /// Register a batch of discovered files: hashes each, stores the original,
-/// and inserts a row into the `files` table when the hash is new. Returns a
+/// and inserts a row into the `files` table when the hash is new. Each entry
+/// carries its own collection (inferred from the inbox folder). Returns a
 /// file ID for every processed file (existing or new) so downstream parsers
 /// can attach their own records.
 pub async fn register_files(
     pool: &Pool<Sqlite>,
     storage: &FileStorageService,
-    paths: &[std::path::PathBuf],
-    collection: &str,
+    paths: &[(std::path::PathBuf, String)],
 ) -> Result<RegistrationReport> {
     let mut imported = 0usize;
     let mut duplicates = 0usize;
     let mut failures = Vec::new();
     let mut files = Vec::with_capacity(paths.len());
 
-    for path in paths {
+    for (path, collection) in paths {
         match import_file(pool, storage, path, collection).await {
             Ok(ImportResult::Imported(stored)) => {
                 imported += 1;
@@ -113,18 +113,14 @@ mod tests {
         std::fs::write(&a, "hello letter").unwrap();
         std::fs::write(&b, b"\xff\xd8\xff\xe0fakejpeg").unwrap();
 
-        let paths = vec![a.clone(), b.clone()];
-        let report = register_files(db.pool(), &storage, &paths, "household_documents")
-            .await
-            .unwrap();
+        let paths = vec![(a.clone(), "household_documents".to_string()), (b.clone(), "household_documents".to_string())];
+        let report = register_files(db.pool(), &storage, &paths).await.unwrap();
 
         assert_eq!(report.imported, 2);
         assert_eq!(report.duplicates, 0);
         assert_eq!(report.files.len(), 2);
 
-        let second = register_files(db.pool(), &storage, &paths, "household_documents")
-            .await
-            .unwrap();
+        let second = register_files(db.pool(), &storage, &paths).await.unwrap();
         assert_eq!(second.imported, 0);
         assert_eq!(second.duplicates, 2);
         assert_eq!(second.files.len(), 2);
@@ -145,9 +141,8 @@ mod tests {
         let a = src_dir.join("note.md");
         std::fs::write(&a, "# note").unwrap();
 
-        let report = register_files(db.pool(), &storage, &[a.clone()], "household_documents")
-            .await
-            .unwrap();
+        let paths = vec![(a.clone(), "household_documents".to_string())];
+        let report = register_files(db.pool(), &storage, &paths).await.unwrap();
         assert_eq!(report.imported, 1);
 
         let id = file_id_by_path(db.pool(), &a).await.unwrap();

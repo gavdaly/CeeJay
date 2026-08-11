@@ -132,13 +132,6 @@ Work one block at a time; update `STATUS.md` after each block.
 
 Next to execute, in numbered order.
 
-### Phase 3 — Ingestion Foundation
-
-| Block | Title | File |
-|-------|-------|------|
-| `023` | Add ingestion report output | [023](blocks/todo/023-add-ingestion-report-output.md) |
-| `024` | Add collection tagging | [024](blocks/todo/024-add-collection-tagging.md) |
-
 ### Phase 4 — Document Ingestion
 
 | Block | Title | File |
@@ -275,6 +268,8 @@ Completed blocks.
 | `020` | Implement inbox walker | [020](blocks/done/020-implement-inbox-walker.md) |
 | `021` | Detect MIME type and file kind | [021](blocks/done/021-detect-mime-type-and-file-kind.md) |
 | `022` | Create file registration pipeline | [022](blocks/done/022-create-file-registration-pipeline.md) |
+| `023` | Add ingestion report output | [023](blocks/done/023-add-ingestion-report-output.md) |
+| `024` | Add collection tagging | [024](blocks/done/024-add-collection-tagging.md) |
 
 ## Future
 

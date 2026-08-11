@@ -1,6 +1,7 @@
 use anyhow::Result;
 use brain_core::{
-    Config, Database, FileStorageService, IngestionReport, register_files, walk_inbox,
+    Config, Database, FileStorageService, IngestionReport, infer_collection, register_files,
+    walk_inbox,
 };
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -56,7 +57,8 @@ async fn cmd_scan(config: &Config, dry_run: bool) -> Result<()> {
 
     if dry_run {
         for path in &files {
-            println!("{}", path.display());
+            let collection = infer_collection(path, &config.storage.inbox_dir);
+            println!("{}\t{}", path.display(), collection);
         }
         return Ok(());
     }
@@ -66,7 +68,11 @@ async fn cmd_scan(config: &Config, dry_run: bool) -> Result<()> {
     info!(db = %config.storage.db_path.display(), "Database ready");
 
     let storage = FileStorageService::new(&config.storage.originals_dir);
-    let report = register_files(db.pool(), &storage, &files, "household_documents").await?;
+    let paths: Vec<(PathBuf, String)> = files
+        .iter()
+        .map(|path| (path.clone(), infer_collection(path, &config.storage.inbox_dir)))
+        .collect();
+    let report = register_files(db.pool(), &storage, &paths).await?;
 
     info!(
         imported = report.imported,
