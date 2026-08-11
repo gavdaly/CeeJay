@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 015
+Last completed block: 016
 Current phase: Phase 2 — Core Database and Storage
-Next block: 016
-Last updated: 2026-08-10 20:42
+Next block: 017
+Last updated: 2026-08-10 20:43
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -21,6 +21,8 @@ Last updated: 2026-08-10 20:42
 - 013: Add SQLite support
 - 014: Create initial schema migration
 - 015: Add FTS5 search index
+- 016: Add vector storage strategy
+
 
 
 
