@@ -2,13 +2,16 @@ pub mod config;
 pub mod db;
 pub mod ollama;
 pub mod search_index;
+pub mod storage;
 pub mod vector;
 
 pub use config::Config;
 pub use db::Database;
 pub use ollama::OllamaClient;
 pub use search_index::{SearchIndex, SearchIndexRow, SearchResultRow};
+pub use storage::{FileStorageService, StoredFileResult};
 pub use vector::{InMemoryVectorStore, VectorMatch, VectorRecord, VectorStore};
+
 
 
 
