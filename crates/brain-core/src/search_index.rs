@@ -71,6 +71,29 @@ impl SearchIndex {
         Ok(())
     }
 
+    /// Delete the FTS rows for every chunk belonging to a given source, e.g. a
+    /// contact whose id changes on re-parse. Unlike `delete_chunks_for_file`
+    /// this is per-source, so re-chunking one of several sources that share a
+    /// `file_id` (multiple contacts in one `.vcf`) never removes siblings'
+    /// rows.
+    pub async fn delete_chunks_for_source(
+        pool: &Pool<Sqlite>,
+        source_type: &str,
+        source_id: &str,
+    ) -> Result<()> {
+        sqlx::query(
+            "DELETE FROM search_index WHERE source_type = 'chunk'
+             AND source_id IN (SELECT id FROM chunks WHERE source_type = ? AND source_id = ?)",
+        )
+        .bind(source_type)
+        .bind(source_id)
+        .execute(pool)
+        .await
+        .context("Failed to delete source chunk rows from FTS5 search_index")?;
+
+        Ok(())
+    }
+
     /// Insert one FTS row per chunk so chunks are keyword-searchable. The chunk
     /// carries its own `source_type = "chunk"` and `source_id` (its chunk id),
     /// along with the document title and collection.

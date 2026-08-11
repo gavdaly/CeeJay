@@ -1,8 +1,8 @@
 use anyhow::Result;
 use brain_core::{
-    Config, Database, FileStorageService, IngestionReport, chunk_and_store_document,
-    chunk_and_store_email, infer_collection, is_csv_extension, is_docx_extension,
-    is_email_extension, is_json_extension, is_pdf_extension, is_vcf_extension,
+    Config, Database, FileStorageService, IngestionReport, chunk_and_store_contact,
+    chunk_and_store_document, chunk_and_store_email, infer_collection, is_csv_extension,
+    is_docx_extension, is_email_extension, is_json_extension, is_pdf_extension, is_vcf_extension,
     extract_email_attachments, parse_docx_document, parse_email_document, parse_pdf_document,
     parse_structured_document, parse_text_document, parse_vcf_contacts, register_files, walk_inbox,
 };
@@ -374,10 +374,13 @@ async fn index_emails(
     ingest_report.record_chunks_created(email_chunks);
 }
 
-/// Parse registered contacts (`.vcf`) into the `contacts` table. Files
-/// classified as contacts that fail to parse fall back to a row holding the raw
-/// VCF text with `status = "needs_parser_upgrade"` so ingestion never blocks;
-/// parse failures are recorded on the ingestion report.
+/// Parse registered contacts (`.vcf`) into the `contacts` table and split each
+/// successfully parsed contact into searchable chunks indexed in the `chunks`
+/// table and the FTS5 `search_index` (see `chunk_and_store_contact`) so contacts
+/// are findable by name, phone, or email. Files classified as contacts that
+/// fail to parse fall back to a row holding the raw VCF text with
+/// `status = "needs_parser_upgrade"` so ingestion never blocks; parse failures
+/// are recorded on the ingestion report.
 async fn index_contacts(
     db: &Database,
     files: &[brain_core::RegistrationResult],
@@ -385,6 +388,7 @@ async fn index_contacts(
 ) {
     let mut parsed = 0usize;
     let mut needing_parser_upgrade = 0usize;
+    let mut contact_chunks = 0usize;
 
     for file in files {
         let registered = match file {
@@ -415,16 +419,38 @@ async fn index_contacts(
                             name = %contact.name,
                             "No parseable vCard entries; stored raw VCF text as needs_parser_upgrade"
                         );
-                    } else {
-                        parsed += 1;
-                        info!(
-                            contact_id = %contact.id,
-                            file_id = %contact.file_id,
-                            name = %contact.name,
-                            emails = contact.emails.len(),
-                            phones = contact.phones.len(),
-                            "Imported contact"
-                        );
+                        continue;
+                    }
+                    parsed += 1;
+                    info!(
+                        contact_id = %contact.id,
+                        file_id = %contact.file_id,
+                        name = %contact.name,
+                        emails = contact.emails.len(),
+                        phones = contact.phones.len(),
+                        "Imported contact"
+                    );
+                    match chunk_and_store_contact(db.pool(), contact).await {
+                        Ok(stored) => {
+                            contact_chunks += stored.len();
+                            info!(
+                                contact_id = %contact.id,
+                                chunks = stored.len(),
+                                "Chunked contact"
+                            );
+                        }
+                        Err(err) => {
+                            warn!(
+                                contact_id = %contact.id,
+                                path = %registered.original_path.display(),
+                                error = %err,
+                                "Failed to chunk contact"
+                            );
+                            ingest_report.record_failure(
+                                registered.original_path.to_string_lossy().to_string(),
+                                err.to_string(),
+                            );
+                        }
                     }
                 }
             }
@@ -445,4 +471,5 @@ async fn index_contacts(
 
     ingest_report.record_contacts_parsed(parsed);
     ingest_report.record_contacts_needing_parser_upgrade(needing_parser_upgrade);
+    ingest_report.record_chunks_created(contact_chunks);
 }

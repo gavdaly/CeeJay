@@ -3,6 +3,12 @@ use sqlx::{Pool, Sqlite};
 use std::path::Path;
 use uuid::Uuid;
 
+use crate::chunking::{
+    DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, TextChunk, chunk_text, delete_chunks_for_file,
+    delete_source_chunks, store_chunks,
+};
+use crate::search_index::SearchIndex;
+
 /// A contact parsed from a `.vcf` file and stored in the `contacts` table.
 #[derive(Debug, Clone)]
 pub struct ContactRecord {
@@ -277,6 +283,12 @@ pub async fn parse_vcf_contacts(
         .await
         .context("Failed to remove previous contact rows")?;
 
+    // Contact ids are regenerated on every parse, so the previous parse's
+    // chunks (which reference the old contact ids) are cleaned up per file,
+    // keeping rescans idempotent.
+    SearchIndex::delete_chunks_for_file(pool, file_id).await?;
+    delete_chunks_for_file(pool, file_id).await?;
+
     let mut records = Vec::new();
     let mut parsed_any = false;
 
@@ -372,6 +384,68 @@ async fn insert_contact(
         collection: collection.to_string(),
         status: status.to_string(),
     })
+}
+
+/// Compose the searchable text for a contact from its fields. The metadata
+/// block (name, phones, emails, organization, notes) is prepended so a keyword
+/// search on any of those fields finds the contact, and every chunk built from
+/// this text carries citation context.
+pub fn compose_contact_searchable_text(contact: &ContactRecord) -> String {
+    let mut text = format!(
+        "Name: {}\nPhone: {}\nEmail: {}",
+        contact.name,
+        contact.phones.join(", "),
+        contact.emails.join(", ")
+    );
+    if let Some(org) = contact.organization.as_deref().filter(|s| !s.trim().is_empty()) {
+        text.push_str(&format!("\nOrganization: {}", org));
+    }
+    if let Some(notes) = contact.notes.as_deref().filter(|s| !s.trim().is_empty()) {
+        text.push_str(&format!("\nNotes: {}", notes));
+    }
+    text
+}
+
+/// Split a contact's composed searchable text into chunks, store them in the
+/// `chunks` table (`source_type = "contact"`, `source_id` = contact id, `title`
+/// = contact name, `file_id` preserved so the source file can be traced) and
+/// index every chunk into the FTS5 `search_index` (as `source_type = "chunk"`)
+/// so contacts are keyword-searchable by name, phone, or email. Existing chunks
+/// and FTS rows for this contact are replaced first, keeping rescans idempotent
+/// even when several contacts share one source file. Returns the stored chunks
+/// (empty when there is no text).
+pub async fn chunk_and_store_contact(
+    pool: &Pool<Sqlite>,
+    contact: &ContactRecord,
+) -> Result<Vec<TextChunk>> {
+    let searchable = compose_contact_searchable_text(contact);
+    let bodies = chunk_text(&searchable, DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP);
+    if bodies.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let records: Vec<TextChunk> = bodies
+        .into_iter()
+        .enumerate()
+        .map(|(chunk_index, body)| TextChunk {
+            id: Uuid::new_v4().to_string(),
+            source_type: "contact".to_string(),
+            source_id: contact.id.clone(),
+            file_id: contact.file_id.clone(),
+            chunk_index,
+            title: contact.name.clone(),
+            body,
+            collection: contact.collection.clone(),
+            created_at: now.clone(),
+        })
+        .collect();
+
+    SearchIndex::delete_chunks_for_source(pool, "contact", &contact.id).await?;
+    delete_source_chunks(pool, "contact", &contact.id).await?;
+    store_chunks(pool, &records).await?;
+    SearchIndex::index_chunks(pool, &records).await?;
+    Ok(records)
 }
 
 #[cfg(test)]
@@ -557,5 +631,126 @@ END:VCARD
             .await
             .unwrap();
         assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_compose_contact_searchable_text_includes_fields() {
+        let contact = ContactRecord {
+            id: "contact-1".to_string(),
+            file_id: "file-1".to_string(),
+            name: "Mary O'Brien".to_string(),
+            phones: vec!["+1 555-0101".to_string(), "+1 555-0102".to_string()],
+            emails: vec!["mary.obrien@example.com".to_string()],
+            organization: Some("Family".to_string()),
+            notes: Some("Granny's sister in Galway.".to_string()),
+            collection: "legacy_contacts".to_string(),
+            status: "indexed".to_string(),
+        };
+
+        let text = compose_contact_searchable_text(&contact);
+        assert!(text.contains("Name: Mary O'Brien"));
+        assert!(text.contains("+1 555-0101"));
+        assert!(text.contains("+1 555-0102"));
+        assert!(text.contains("mary.obrien@example.com"));
+        assert!(text.contains("Organization: Family"));
+        assert!(text.contains("Granny's sister in Galway."));
+    }
+
+    async fn parse_and_chunk_all(db: &Database, file_id: &str, file: &Path) -> usize {
+        let contacts = parse_vcf_contacts(db.pool(), file, file_id, "legacy_contacts")
+            .await
+            .unwrap()
+            .unwrap();
+        let mut total = 0;
+        for contact in &contacts {
+            let stored = chunk_and_store_contact(db.pool(), contact).await.unwrap();
+            total += stored.len();
+        }
+        total
+    }
+
+    #[tokio::test]
+    async fn test_chunk_and_store_contact_is_searchable() {
+        let dir = tempdir().unwrap();
+        let (db, file_id, file) = register_contact_file(&dir, "family.vcf", SAMPLE_VCF).await;
+
+        let contacts = parse_vcf_contacts(db.pool(), &file, &file_id, "legacy_contacts")
+            .await
+            .unwrap()
+            .unwrap();
+        let mary = contacts
+            .iter()
+            .find(|c| c.name == "Mary O'Brien")
+            .unwrap();
+
+        let stored = chunk_and_store_contact(db.pool(), mary).await.unwrap();
+        assert_eq!(stored.len(), 1);
+
+        let row: (String, String, String, String, String, String) = sqlx::query_as(
+            "SELECT source_type, source_id, file_id, title, collection, body
+             FROM chunks WHERE source_id = ?",
+        )
+        .bind(&mary.id)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(row.0, "contact");
+        assert_eq!(row.1, mary.id);
+        assert_eq!(row.2, file_id);
+        assert_eq!(row.3, "Mary O'Brien");
+        assert_eq!(row.4, "legacy_contacts");
+        assert!(row.5.contains("Name: Mary O'Brien"));
+
+        for query in ["O'Brien", "555-0102", "mary.obrien@example.com", "Galway"] {
+            let results = crate::search_index::SearchIndex::search_fts(db.pool(), query, None, 10)
+                .await
+                .unwrap();
+            assert!(
+                results.iter().any(|r| r.title == "Mary O'Brien"),
+                "expected an FTS hit for {:?}, got {:?}",
+                query,
+                results
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_chunk_and_store_contact_is_idempotent_with_shared_file() {
+        let dir = tempdir().unwrap();
+        let (db, file_id, file) = register_contact_file(&dir, "family.vcf", SAMPLE_VCF).await;
+
+        let first = parse_and_chunk_all(&db, &file_id, &file).await;
+        assert_eq!(first, 2, "one chunk per contact");
+
+        parse_and_chunk_all(&db, &file_id, &file).await;
+
+        let chunk_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chunks WHERE file_id = ?")
+            .bind(&file_id)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(chunk_count, 2, "one chunk per contact, no growth on rescan");
+
+        let fts_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM search_index WHERE source_type = 'chunk'
+             AND source_id IN (SELECT id FROM chunks WHERE file_id = ?)",
+        )
+        .bind(&file_id)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(fts_count, 2, "FTS rows stay in sync with chunk rows");
+
+        for name in ["Mary O'Brien", "Uwe Dübbers"] {
+            let fts_for: i64 = sqlx::query_scalar(
+                "SELECT COUNT(*) FROM search_index WHERE source_type = 'chunk'
+                 AND source_id IN (SELECT id FROM chunks WHERE title = ?)",
+            )
+            .bind(name)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            assert_eq!(fts_for, 1, "no orphan FTS rows for contact {}", name);
+        }
     }
 }

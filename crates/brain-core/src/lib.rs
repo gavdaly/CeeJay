@@ -46,7 +46,10 @@ pub use structured_parser::{
     parse_structured_document,
 };
 pub use text_parser::{DocumentRecord, is_text_extension, parse_text_document, title_from_filename};
-pub use vcf_parser::{ContactRecord, is_vcf_extension, parse_vcf_contacts};
+pub use vcf_parser::{
+    ContactRecord, chunk_and_store_contact, compose_contact_searchable_text, is_vcf_extension,
+    parse_vcf_contacts,
+};
 pub use vector::{InMemoryVectorStore, VectorMatch, VectorRecord, VectorStore};
 
 
