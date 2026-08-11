@@ -1,9 +1,9 @@
 use anyhow::Result;
-use brain_core::Config;
+use brain_core::{Config, OllamaClient};
 use std::env;
 
-
-fn main() -> Result<()> {
+#[tokio::main]
+async fn main() -> Result<()> {
     let args: Vec<String> = env::args().collect();
     let subcommand = args.get(1).map(|s| s.as_str()).unwrap_or("check-all");
 
@@ -12,7 +12,7 @@ fn main() -> Result<()> {
     println!("========================================\n");
 
     // 1. Config loading check
-    print!("[1/2] Loading configuration... ");
+    print!("[1/3] Loading configuration... ");
     let config = match Config::load_default() {
         Ok(cfg) => {
             println!("✅ SUCCESS");
@@ -31,7 +31,7 @@ fn main() -> Result<()> {
         }
     };
 
-    println!("\n[2/2] Checking required data directories...");
+    println!("\n[2/3] Checking required data directories...");
     let required_dirs = [
         ("Inbox Directory", &config.storage.inbox_dir),
         ("Originals Directory", &config.storage.originals_dir),
@@ -63,8 +63,48 @@ fn main() -> Result<()> {
         }
     }
 
-    if subcommand != "check-all" {
-        println!("\nSubcommand '{}' specified. Ready for Phase 1 checks.", subcommand);
+    // 3. Ollama Connectivity Check
+    println!("\n[3/3] Checking Ollama model server connectivity...");
+    let ollama_client = OllamaClient::new(&config.ollama.base_url, config.ollama.timeout_seconds);
+
+    match ollama_client.ping().await {
+        Ok(version) => {
+            println!("   - Ollama Ping [{}] : ✅ REACHABLE (v{})", ollama_client.base_url(), version);
+            match ollama_client.list_models().await {
+                Ok(models) => {
+                    println!("   - Local Models Found ({}) :", models.len());
+                    for model in &models {
+                        println!("       • {}", model);
+                    }
+
+                    // Check configured models presence
+                    let chat_found = models.iter().any(|m| m.contains(&config.models.chat_model));
+                    let vision_found = models.iter().any(|m| m.contains(&config.models.vision_model));
+                    let embed_found = models.iter().any(|m| m.contains(&config.models.embedding_model));
+
+                    if !chat_found {
+                        println!("     ⚠️ Chat model '{}' not found in Ollama. Pull with: `ollama pull {}`", config.models.chat_model, config.models.chat_model);
+                    }
+                    if !vision_found {
+                        println!("     ⚠️ Vision model '{}' not found in Ollama. Pull with: `ollama pull {}`", config.models.vision_model, config.models.vision_model);
+                    }
+                    if !embed_found {
+                        println!("     ⚠️ Embedding model '{}' not found in Ollama. Pull with: `ollama pull {}`", config.models.embedding_model, config.models.embedding_model);
+                    }
+                }
+                Err(err) => {
+                    println!("   - Ollama List Models : ⚠️ FAILED ({:#})", err);
+                }
+            }
+        }
+        Err(err) => {
+            println!("   - Ollama Ping [{}] : ❌ UNREACHABLE", ollama_client.base_url());
+            println!("     Error Details: {:#}", err);
+            println!("     👉 Suggestion: Ensure Ollama is running (`ollama serve` or `docker compose up -d`).");
+            if subcommand == "check-ollama" {
+                missing_count += 1;
+            }
+        }
     }
 
     println!("\n========================================");
