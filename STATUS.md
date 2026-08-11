@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 024
-Current phase: Phase 3 — Ingestion Foundation
+Last completed block: 053 (out of order; 025–052 remain)
+Current phase: Phase 8 — Dad-Friendly Dashboard (partially; Phase 3 onward unfinished)
 Next block: 025
-Last updated: 2026-08-11 02:26
+Last updated: 2026-08-11 02:30
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -30,6 +30,7 @@ Last updated: 2026-08-11 02:26
 - 022: Create file registration pipeline
 - 023: Add ingestion report output
 - 024: Add collection tagging
+- 053: Scaffold web UI (completed out of order per user request; 025–052 not yet done)
 
 
 
@@ -59,3 +60,4 @@ Last updated: 2026-08-11 02:26
 - Block 022 added `registration.rs` with `register_files` (hash, store original, insert into `files` only if new, return file IDs) and `file_id_by_path`. The `scan` command now registers inbox files into the `household_documents` collection, logging imported/duplicate/skipped counts.
 - Block 023 added `report.rs` in `brain-core` with `IngestionReport` and `IngestFailure`. `RegistrationReport` now records per-file failure reasons instead of just a count. `scan` prints an ingestion summary table and writes `data/db/last-ingest-report.json`.
 - Block 024 added `collections.rs` in `brain-core` with `infer_collection`, mapping inbox subfolders (`legacy_emails`, `legacy_documents`, `legacy_photos`, `legacy_contacts`, `household_documents`, `household_photos`, `receipts`) to collections; unknown folders and the inbox root default to `household_documents`. `register_files` now takes per-file `(path, collection)` pairs, and `scan --dry-run` prints each file's inferred collection.
+- Block 053 skipped ahead per user request. Added `brain-web` binary (Axum 0.8) with a server-rendered base layout in `crates/brain-web/src/layout.rs` and nav for Home, Search, Photos, Documents, Contacts, Finance, Upload. Routes in `main.rs`; pages in `pages.rs`; static CSS at `assets/style.css` and vendored HTMX at `assets/htmx.min.js` (served locally, no CDN). Listens on `config/app.host:port` (default 127.0.0.1:8080). Verified: `cargo check` passes, all routes return 200, and the dashboard renders in a browser.

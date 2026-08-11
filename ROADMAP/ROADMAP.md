@@ -184,7 +184,6 @@ Next to execute, in numbered order.
 
 | Block | Title | File |
 |-------|-------|------|
-| `053` | Scaffold web UI | [053](blocks/todo/053-scaffold-web-ui.md) |
 | `054` | Build chat page | [054](blocks/todo/054-build-chat-page.md) |
 | `055` | Build upload page | [055](blocks/todo/055-build-upload-page.md) |
 | `056` | Build documents page | [056](blocks/todo/056-build-documents-page.md) |
@@ -270,6 +269,12 @@ Completed blocks.
 | `022` | Create file registration pipeline | [022](blocks/done/022-create-file-registration-pipeline.md) |
 | `023` | Add ingestion report output | [023](blocks/done/023-add-ingestion-report-output.md) |
 | `024` | Add collection tagging | [024](blocks/done/024-add-collection-tagging.md) |
+
+### Phase 8 — Dad-Friendly Dashboard
+
+| Block | Title | File |
+|-------|-------|------|
+| `053` | Scaffold web UI | [053](blocks/done/053-scaffold-web-ui.md) |
 
 ## Future
 
