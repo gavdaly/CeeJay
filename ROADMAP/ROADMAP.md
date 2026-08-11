@@ -136,7 +136,6 @@ Next to execute, in numbered order.
 
 | Block | Title | File |
 |-------|-------|------|
-| `026` | Ingest PDF with fallback | [026](blocks/todo/026-ingest-pdf-with-fallback.md) |
 | `027` | Ingest DOCX with fallback | [027](blocks/todo/027-ingest-docx-with-fallback.md) |
 | `028` | Ingest CSV and JSON documents | [028](blocks/todo/028-ingest-csv-and-json-documents.md) |
 | `029` | Implement chunking service | [029](blocks/todo/029-implement-chunking-service.md) |
@@ -274,6 +273,7 @@ Completed blocks.
 | Block | Title | File |
 |-------|-------|------|
 | `025` | Ingest plain text and Markdown | [025](blocks/done/025-ingest-plain-text-and-markdown.md) |
+| `026` | Ingest PDF with fallback | [026](blocks/done/026-ingest-pdf-with-fallback.md) |
 
 ### Phase 8 — Dad-Friendly Dashboard
 

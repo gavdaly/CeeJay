@@ -13,6 +13,7 @@ pub struct DocumentRecord {
     pub body: String,
     pub format: String,
     pub collection: String,
+    pub status: String,
 }
 
 /// True when the file extension marks a plain-text or Markdown document.
@@ -133,6 +134,7 @@ pub async fn parse_text_document(
         body,
         format,
         collection: collection.to_string(),
+        status: "indexed".to_string(),
     }))
 }
 

@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 025
+Last completed block: 026
 Current phase: Phase 4 — Document Ingestion
-Next block: 026
-Last updated: 2026-08-11 02:45
+Next block: 027
+Last updated: 2026-08-10 22:43
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -31,6 +31,7 @@ Last updated: 2026-08-11 02:45
 - 023: Add ingestion report output
 - 024: Add collection tagging
 - 025: Ingest plain text and Markdown
+- 026: Ingest PDF with fallback
 - 053: Scaffold web UI (completed out of order per user request; 026–052 not yet done)
 
 
@@ -63,3 +64,4 @@ Last updated: 2026-08-11 02:45
 - Block 024 added `collections.rs` in `brain-core` with `infer_collection`, mapping inbox subfolders (`legacy_emails`, `legacy_documents`, `legacy_photos`, `legacy_contacts`, `household_documents`, `household_photos`, `receipts`) to collections; unknown folders and the inbox root default to `household_documents`. `register_files` now takes per-file `(path, collection)` pairs, and `scan --dry-run` prints each file's inferred collection.
 - Block 053 skipped ahead per user request. Added `brain-web` binary (Axum 0.8) with a server-rendered base layout in `crates/brain-web/src/layout.rs` and nav for Home, Search, Photos, Documents, Contacts, Finance, Upload. Routes in `main.rs`; pages in `pages.rs`; static CSS at `assets/style.css` and vendored HTMX at `assets/htmx.min.js` (served locally, no CDN). Listens on `config/app.host:port` (default 127.0.0.1:8080). Verified: `cargo check` passes, all routes return 200, and the dashboard renders in a browser.
 - Block 025 added `text_parser.rs` in `brain-core` with `parse_text_document` (reads UTF-8 `.txt`/`.md`, infers title from Markdown H1 or filename stem, inserts into `documents`, indexes into FTS5 as `source_type=document`). Re-parsing the same file is idempotent (old `documents` row + FTS rows removed first). `RegisteredFile` now carries `collection` and `original_path`. `IngestionReport` gained `documents_parsed`. `scan` now parses and indexes registered documents, counting parse failures. Verified: `cargo check` passes, 38 tests pass, and a sample `.txt` + `.md` were searchable via FTS5 after `brain-ingest scan` (and stayed non-duplicated on rescan).
+- Block 026 added `pdf_parser.rs` in `brain-core` (depends on `pdf-extract` 0.12). `parse_pdf_document` extracts the text layer; successful PDFs are inserted into `documents` as `format=pdf`, `status=indexed` and indexed into FTS5; failed or textless PDFs are recorded with `status=needs_ocr` (partial metadata, body empty, not indexed) so ingestion never blocks. Idempotent rescans (old rows removed first). `IngestionReport` gained `documents_needing_ocr`; `scan` dispatches PDFs to the PDF parser and everything else to the text parser. Verified: `cargo check` passes, 42 tests pass, and a live scan indexed a text PDF (searchable via FTS5) while flagging a garbage PDF as `needs_ocr`.
