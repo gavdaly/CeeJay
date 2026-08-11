@@ -59,12 +59,13 @@ pub async fn register_file(
     collection: &str,
     mime_type: &str,
     file_kind: &str,
+    source_type: &str,
 ) -> Result<()> {
     let now = chrono::Utc::now().to_rfc3339();
     sqlx::query(
         "INSERT INTO files
-         (id, sha256, original_name, original_path, stored_path, mime_type, file_kind, collection, size_bytes, created_at, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+         (id, sha256, original_name, original_path, stored_path, mime_type, file_kind, collection, size_bytes, source_type, created_at, updated_at)
+         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
     )
     .bind(&stored.file_id)
     .bind(&stored.sha256)
@@ -75,6 +76,7 @@ pub async fn register_file(
     .bind(file_kind)
     .bind(collection)
     .bind(stored.size_bytes as i64)
+    .bind(source_type)
     .bind(&now)
     .bind(&now)
     .execute(pool)
@@ -89,6 +91,7 @@ pub async fn import_file(
     storage: &FileStorageService,
     src_path: &Path,
     collection: &str,
+    source_type: &str,
 ) -> Result<ImportResult> {
     if !src_path.exists() {
         anyhow::bail!("Source file does not exist: {}", src_path.display());
@@ -109,6 +112,7 @@ pub async fn import_file(
         collection,
         &stored.mime_type,
         &stored.file_kind,
+        source_type,
     )
     .await?;
 
@@ -183,14 +187,14 @@ mod tests {
         let src_file = src_dir.join("family_letter.txt");
         std::fs::write(&src_file, "Dear family, this is a precious memory.").unwrap();
 
-        let first = import_file(db.pool(), &storage, &src_file, "household_documents")
+        let first = import_file(db.pool(), &storage, &src_file, "household_documents", "inbox")
             .await
             .expect("First import failed");
 
         assert!(matches!(first, ImportResult::Imported(_)));
         assert_eq!(std::fs::read_dir(&originals_dir).unwrap().count(), 1);
 
-        let second = import_file(db.pool(), &storage, &src_file, "household_documents")
+        let second = import_file(db.pool(), &storage, &src_file, "household_documents", "inbox")
             .await
             .expect("Second import failed");
 
@@ -199,7 +203,7 @@ mod tests {
 
         let different = src_dir.join("different.txt");
         std::fs::write(&different, "A completely different memory.").unwrap();
-        let third = import_file(db.pool(), &storage, &different, "household_documents")
+        let third = import_file(db.pool(), &storage, &different, "household_documents", "inbox")
             .await
             .expect("Third import failed");
 

@@ -45,7 +45,7 @@ pub async fn register_files(
     let mut files = Vec::with_capacity(paths.len());
 
     for (path, collection) in paths {
-        match import_file(pool, storage, path, collection).await {
+        match import_file(pool, storage, path, collection, "inbox").await {
             Ok(ImportResult::Imported(stored)) => {
                 imported += 1;
                 files.push(RegistrationResult::Imported(RegisteredFile {

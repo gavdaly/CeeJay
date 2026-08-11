@@ -2,8 +2,8 @@ use anyhow::Result;
 use brain_core::{
     Config, Database, FileStorageService, IngestionReport, chunk_and_store_document, infer_collection,
     is_csv_extension, is_docx_extension, is_email_extension, is_json_extension, is_pdf_extension,
-    parse_docx_document, parse_email_document, parse_pdf_document, parse_structured_document,
-    parse_text_document, register_files, walk_inbox,
+    extract_email_attachments, parse_docx_document, parse_email_document, parse_pdf_document,
+    parse_structured_document, parse_text_document, register_files, walk_inbox,
 };
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -99,7 +99,7 @@ async fn cmd_scan(config: &Config, dry_run: bool) -> Result<()> {
     ingest_report.record_duplicates(report.duplicates);
 
     index_documents(&db, &report.files, &mut ingest_report).await;
-    index_emails(&db, &report.files, &mut ingest_report).await;
+    index_emails(&db, &storage, &report.files, &mut ingest_report).await;
 
     for failure in &report.failures {
         warn!(path = %failure.path, reason = %failure.reason, "Failed file");
@@ -257,16 +257,18 @@ async fn index_documents(
     ingest_report.record_chunks_created(chunks_created);
 }
 
-/// Parse registered emails into the `emails` table. Only files classified as
-/// emails (`.eml`) are handled here; malformed emails are recorded as failures
-/// so ingestion never blocks. Searchable chunks for emails are built in a
-/// later block (033).
+/// Parse registered emails into the `emails` table and extract their
+/// attachments into `originals`. Only files classified as emails (`.eml`) are
+/// handled here; malformed emails are recorded as failures so ingestion never
+/// blocks. Searchable chunks for emails are built in a later block (033).
 async fn index_emails(
     db: &Database,
+    storage: &FileStorageService,
     files: &[brain_core::RegistrationResult],
     ingest_report: &mut IngestionReport,
 ) {
     let mut parsed = 0usize;
+    let mut attachments_extracted = 0usize;
 
     for file in files {
         let registered = match file {
@@ -296,6 +298,39 @@ async fn index_emails(
                     sender = %email.sender,
                     "Imported email"
                 );
+                match extract_email_attachments(
+                    db.pool(),
+                    storage,
+                    &registered.original_path,
+                    &email.id,
+                    &registered.collection,
+                )
+                .await
+                {
+                    Ok(attachments) => {
+                        attachments_extracted += attachments.len();
+                        for attachment in &attachments {
+                            info!(
+                                email_id = %email.id,
+                                file_id = %attachment.file_id,
+                                name = %attachment.original_name,
+                                "Extracted email attachment"
+                            );
+                        }
+                    }
+                    Err(err) => {
+                        warn!(
+                            email_id = %email.id,
+                            path = %registered.original_path.display(),
+                            error = %err,
+                            "Failed to extract email attachments"
+                        );
+                        ingest_report.record_failure(
+                            registered.original_path.to_string_lossy().to_string(),
+                            err.to_string(),
+                        );
+                    }
+                }
             }
             Ok(None) => {}
             Err(err) => {
@@ -313,4 +348,5 @@ async fn index_emails(
     }
 
     ingest_report.record_emails_parsed(parsed);
+    ingest_report.record_attachments_extracted(attachments_extracted);
 }

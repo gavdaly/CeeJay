@@ -49,6 +49,26 @@ impl Database {
             .await
             .context("Failed to execute 002_fts5.sql migration")?;
 
+        let attachments_migration = include_str!("../../../migrations/003_email_attachments.sql");
+        sqlx::raw_sql(attachments_migration)
+            .execute(&self.pool)
+            .await
+            .context("Failed to execute 003_email_attachments.sql migration")?;
+
+        // SQLite has no `ADD COLUMN IF NOT EXISTS`; guard the column add so
+        // re-runs on existing databases stay idempotent.
+        let columns: Vec<String> =
+            sqlx::query_scalar("SELECT name FROM pragma_table_info('files')")
+                .fetch_all(&self.pool)
+                .await
+                .context("Failed to inspect files table columns")?;
+        if !columns.iter().any(|col| col == "source_type") {
+            sqlx::raw_sql("ALTER TABLE files ADD COLUMN source_type TEXT NOT NULL DEFAULT 'inbox'")
+                .execute(&self.pool)
+                .await
+                .context("Failed to add source_type column to files table")?;
+        }
+
         Ok(())
     }
 
@@ -80,7 +100,8 @@ mod tests {
 
         let expected_tables = vec![
             "files", "documents", "emails", "photos",
-            "contacts", "receipts", "chunks", "chat_messages"
+            "contacts", "receipts", "chunks", "chat_messages",
+            "email_attachments",
         ];
 
         for expected in expected_tables {
@@ -91,6 +112,18 @@ mod tests {
                 tables
             );
         }
+
+        // 003 adds a source_type column to files (guarded, idempotent on re-run).
+        db.run_migrations().await.expect("Failed to re-run migrations");
+        let columns: Vec<String> = sqlx::query_scalar("SELECT name FROM pragma_table_info('files')")
+            .fetch_all(db.pool())
+            .await
+            .unwrap();
+        assert!(
+            columns.contains(&"source_type".to_string()),
+            "Expected files.source_type to exist, found: {:?}",
+            columns
+        );
     }
 
 }

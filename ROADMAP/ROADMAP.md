@@ -136,7 +136,6 @@ Next to execute, in numbered order.
 
 | Block | Title | File |
 |-------|-------|------|
-| `032` | Extract email attachments | [032](blocks/todo/032-extract-email-attachments.md) |
 | `033` | Chunk and index emails | [033](blocks/todo/033-chunk-and-index-emails.md) |
 | `034` | Parse VCF contacts | [034](blocks/todo/034-parse-vcf-contacts.md) |
 | `035` | Index contacts | [035](blocks/todo/035-index-contacts.md) |
@@ -274,6 +273,7 @@ Completed blocks.
 | Block | Title | File |
 |-------|-------|------|
 | `031` | Parse email files | [031](blocks/done/031-parse-email-files.md) |
+| `032` | Extract email attachments | [032](blocks/done/032-extract-email-attachments.md) |
 
 ### Phase 8 — Dad-Friendly Dashboard
 

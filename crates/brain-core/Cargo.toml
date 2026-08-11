@@ -31,6 +31,7 @@ zip = { workspace = true }
 quick-xml = { workspace = true }
 csv = { workspace = true }
 mail-parser = "0.11.6"
+tempfile = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }

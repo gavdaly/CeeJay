@@ -1,8 +1,12 @@
 use anyhow::{Context, Result};
-use mail_parser::{Addr, Address, MessageParser};
+use mail_parser::{Addr, Address, MimeHeaders, MessageParser, PartType};
 use sqlx::{Pool, Sqlite};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use uuid::Uuid;
+
+use crate::duplicates::{find_existing_by_sha256, register_file};
+use crate::hashing;
+use crate::storage::FileStorageService;
 
 #[derive(Debug, Clone)]
 pub struct EmailRecord {
@@ -16,6 +20,18 @@ pub struct EmailRecord {
     pub body_text: String,
     pub body_html: String,
     pub collection: String,
+}
+
+#[derive(Debug, Clone)]
+pub struct EmailAttachment {
+    pub id: String,
+    pub email_id: String,
+    pub file_id: String,
+    pub original_name: String,
+    pub mime_type: String,
+    pub size_bytes: i64,
+    pub is_inline: bool,
+    pub content_id: Option<String>,
 }
 
 /// True when the file extension marks an RFC822 email message.
@@ -139,6 +155,177 @@ pub async fn parse_email_document(
         body_html,
         collection: collection.to_string(),
     }))
+}
+
+/// Derive a file extension from a MIME content type, used when an attachment
+/// part has no usable filename.
+fn extension_for_content_type(content_type: &str) -> &'static str {
+    match content_type.to_lowercase().split(';').next().unwrap_or("").trim() {
+        "image/jpeg" => "jpg",
+        "image/png" => "png",
+        "image/gif" => "gif",
+        "image/webp" => "webp",
+        "image/tiff" => "tif",
+        "image/heic" | "image/heif" => "heic",
+        "image/bmp" => "bmp",
+        "application/pdf" => "pdf",
+        "text/plain" => "txt",
+        "text/html" => "html",
+        "text/csv" => "csv",
+        "application/json" => "json",
+        "application/zip" => "zip",
+        "text/vcard" => "vcf",
+        "application/msword" => "doc",
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" => "docx",
+        "message/rfc822" => "eml",
+        _ => "bin",
+    }
+}
+
+/// Pick a safe, extension-preserving filename for an attachment part so the
+/// normal file classifier can label it (document/photo/...). Nameless text
+/// parts are skipped (likely stray body parts); nameless binary parts are
+/// preserved with a name derived from their content type so embedded photos
+/// are never lost.
+fn attachment_filename(part: &mail_parser::MessagePart<'_>) -> Option<PathBuf> {
+    let name = part
+        .attachment_name()
+        .map(Path::new)
+        .and_then(|p| p.file_name().map(|n| n.to_string_lossy().into_owned()))
+        .filter(|n| !n.trim().is_empty());
+
+    let content_type = part
+        .content_type()
+        .map(|ct| match ct.subtype() {
+            Some(subtype) => format!("{}/{}", ct.ctype().to_lowercase(), subtype.to_lowercase()),
+            None => ct.ctype().to_lowercase(),
+        })
+        .unwrap_or_default();
+
+    let mut name = match name {
+        Some(name) => name,
+        None => {
+            if content_type.starts_with("text/") {
+                return None;
+            }
+            "attachment".to_string()
+        }
+    };
+
+    let has_extension = Path::new(&name)
+        .extension()
+        .is_some_and(|ext| !ext.is_empty());
+    if !has_extension {
+        let derived = extension_for_content_type(&content_type);
+        if derived != "bin" {
+            name = format!("{}.{}", name, derived);
+        }
+    }
+
+    Some(PathBuf::from(name))
+}
+
+/// Extract attachments from an `.eml` message into `originals`, register each
+/// one as a `files` row with `source_type = email_attachment`, and link it to
+/// the parent email row in `email_attachments`. Re-runs are idempotent: content
+/// already registered by SHA-256 links to the existing file record instead of
+/// being stored again, and the old links are removed with the previous email
+/// row during parsing.
+pub async fn extract_email_attachments(
+    pool: &Pool<Sqlite>,
+    storage: &FileStorageService,
+    src_path: &Path,
+    email_id: &str,
+    collection: &str,
+) -> Result<Vec<EmailAttachment>> {
+    if !is_email_extension(src_path) {
+        return Ok(Vec::new());
+    }
+
+    let raw = std::fs::read(src_path)
+        .with_context(|| format!("Failed to read email file: {}", src_path.display()))?;
+
+    let message = MessageParser::new()
+        .with_minimal_headers()
+        .parse(&raw)
+        .context("Failed to parse email message")?;
+
+    let mut extracted = Vec::new();
+
+    for part in message.attachments() {
+        let Some(name) = attachment_filename(part) else {
+            continue;
+        };
+        let contents = part.contents();
+        if contents.is_empty() {
+            continue;
+        }
+
+        let temp_dir = tempfile::tempdir()
+            .context("Failed to create temporary directory for attachment")?;
+        let temp_path = temp_dir.path().join(&name);
+        std::fs::write(&temp_path, contents).with_context(|| {
+            format!("Failed to write attachment to temporary file: {}", temp_path.display())
+        })?;
+
+        let sha256 = hashing::sha256_hex(&temp_path)?;
+        let (file_id, mime_type, size_bytes) = match find_existing_by_sha256(pool, &sha256).await? {
+            Some(existing) => (existing.id, existing.mime_type, existing.size_bytes),
+            None => {
+                let stored = storage.store_original(&temp_path)?;
+                let provenance = format!("{}#attachment:{}", src_path.display(), name.display());
+                register_file(
+                    pool,
+                    &stored,
+                    Path::new(&provenance),
+                    collection,
+                    &stored.mime_type,
+                    &stored.file_kind,
+                    "email_attachment",
+                )
+                .await?;
+                (stored.file_id, stored.mime_type, stored.size_bytes as i64)
+            }
+        };
+
+        let content_id = part.content_id().map(|cid| cid.to_string());
+        let is_inline = matches!(part.body, PartType::InlineBinary(_))
+            || part.content_disposition().is_some_and(|cd| cd.is_inline());
+
+        let link_id = Uuid::new_v4().to_string();
+        let now = chrono::Utc::now().to_rfc3339();
+
+        sqlx::query(
+            "INSERT INTO email_attachments
+             (id, email_id, file_id, original_name, mime_type, size_bytes, is_inline, content_id, created_at)
+             VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+        )
+        .bind(&link_id)
+        .bind(email_id)
+        .bind(&file_id)
+        .bind(name.to_string_lossy().to_string())
+        .bind(&mime_type)
+        .bind(size_bytes)
+        .bind(is_inline as i64)
+        .bind(&content_id)
+        .bind(&now)
+        .execute(pool)
+        .await
+        .context("Failed to insert email attachment link")?;
+
+        extracted.push(EmailAttachment {
+            id: link_id,
+            email_id: email_id.to_string(),
+            file_id,
+            original_name: name.to_string_lossy().to_string(),
+            mime_type,
+            size_bytes,
+            is_inline,
+            content_id,
+        });
+    }
+
+    Ok(extracted)
 }
 
 #[cfg(test)]
@@ -267,5 +454,183 @@ Come over on Sunday, I'll make apple pie and a pot of tea.
             .await
             .unwrap();
         assert!(result.is_none());
+    }
+
+    const ATTACHMENT_EML: &str = "\
+From: Grandma O'Brien <grandma@example.com>
+To: Family <family@example.com>
+Date: Mon, 12 Aug 1974 10:30:00 +0000
+Subject: Holiday photos
+MIME-Version: 1.0
+Content-Type: multipart/mixed; boundary=\"MIX\"
+
+--MIX
+Content-Type: text/plain; charset=UTF-8
+
+See attached.
+--MIX
+Content-Type: image/jpeg; name=\"beach.jpg\"
+Content-Disposition: attachment; filename=\"beach.jpg\"
+Content-Transfer-Encoding: base64
+
+ZmFrZWpwZWdieXRlczEyMw==
+--MIX
+Content-Type: application/pdf; name=\"receipt.pdf\"
+Content-Disposition: attachment; filename=\"receipt.pdf\"
+Content-Transfer-Encoding: base64
+
+JVBERi0xLjQgZmFrZSByZWNlaXB0IGJ5dGVz
+--MIX
+Content-Type: image/jpeg
+Content-Disposition: inline
+Content-Transfer-Encoding: base64
+Content-ID: <photo1>
+
+aW5saW5lLXBob3RvLWJ5dGVz
+--MIX--
+";
+
+    #[tokio::test]
+    async fn test_extract_email_attachments_stores_and_links() {
+        let dir = tempdir().unwrap();
+        let (db, file_id, file) =
+            register_email_file(&dir, "photos.eml", ATTACHMENT_EML).await;
+
+        let email = parse_email_document(db.pool(), &file, &file_id, "legacy_emails")
+            .await
+            .unwrap()
+            .unwrap();
+
+        let storage = FileStorageService::new(dir.path().join("originals"));
+        let attachments = extract_email_attachments(
+            db.pool(),
+            &storage,
+            &file,
+            &email.id,
+            "legacy_emails",
+        )
+        .await
+        .unwrap();
+
+        assert_eq!(attachments.len(), 3);
+
+        let beach = attachments
+            .iter()
+            .find(|a| a.original_name == "beach.jpg")
+            .expect("beach.jpg attachment");
+        assert!(!beach.is_inline);
+        assert_eq!(beach.email_id, email.id);
+        assert_eq!(beach.mime_type, "image/jpeg");
+
+        let receipt = attachments
+            .iter()
+            .find(|a| a.original_name == "receipt.pdf")
+            .expect("receipt.pdf attachment");
+        assert_eq!(receipt.mime_type, "application/pdf");
+
+        let inline = attachments
+            .iter()
+            .find(|a| a.is_inline)
+            .expect("inline image attachment");
+        assert_eq!(inline.content_id.as_deref(), Some("photo1"));
+
+        let links: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM email_attachments WHERE email_id = ?")
+                .bind(&email.id)
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(links, 3);
+
+        let source_types: Vec<String> = sqlx::query_scalar(
+            "SELECT DISTINCT source_type FROM files WHERE source_type IS NOT NULL",
+        )
+        .fetch_all(db.pool())
+        .await
+        .unwrap();
+        assert!(
+            source_types.contains(&"email_attachment".to_string()),
+            "attachments registered with source_type email_attachment: {:?}",
+            source_types
+        );
+
+        for attachment in &attachments {
+            let (kind, stored): (String, String) = sqlx::query_as(
+                "SELECT file_kind, stored_path FROM files WHERE id = ?",
+            )
+            .bind(&attachment.file_id)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+            assert!(std::path::Path::new(&stored).exists(), "stored original exists");
+            match attachment.original_name.as_str() {
+                "beach.jpg" | "attachment.jpg" => assert_eq!(kind, "photo"),
+                "receipt.pdf" => assert_eq!(kind, "document"),
+                _ => panic!("unexpected attachment {}", attachment.original_name),
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn test_extract_email_attachments_is_idempotent() {
+        let dir = tempdir().unwrap();
+        let (db, file_id, file) =
+            register_email_file(&dir, "photos.eml", ATTACHMENT_EML).await;
+
+        let storage = FileStorageService::new(dir.path().join("originals"));
+
+        let first_email = parse_email_document(db.pool(), &file, &file_id, "legacy_emails")
+            .await
+            .unwrap()
+            .unwrap();
+        let first = extract_email_attachments(
+            db.pool(),
+            &storage,
+            &file,
+            &first_email.id,
+            "legacy_emails",
+        )
+        .await
+        .unwrap();
+        assert_eq!(first.len(), 3);
+
+        let files_before: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM files WHERE source_type = 'email_attachment'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(files_before, 3);
+
+        let second_email = parse_email_document(db.pool(), &file, &file_id, "legacy_emails")
+            .await
+            .unwrap()
+            .unwrap();
+        let second = extract_email_attachments(
+            db.pool(),
+            &storage,
+            &file,
+            &second_email.id,
+            "legacy_emails",
+        )
+        .await
+        .unwrap();
+        assert_eq!(second.len(), 3);
+
+        let files_after: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM files WHERE source_type = 'email_attachment'",
+        )
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(files_after, files_before, "no duplicate file rows on rescan");
+
+        let links: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM email_attachments WHERE email_id = ?")
+                .bind(&second_email.id)
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(links, 3);
     }
 }
