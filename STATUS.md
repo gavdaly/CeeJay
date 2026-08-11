@@ -1,14 +1,16 @@
 # Family Brain Status
 
-Last completed block: 003
+Last completed block: 004
 Current phase: Phase 0
-Next block: 004
-Last updated: 2026-08-10 20:33
+Next block: 005
+Last updated: 2026-08-10 20:34
 
 ## Completed
 - 001: Initialize repository and status tracking
 - 002: Write locked MVP assumptions
 - 003: Create Cargo workspace
+- 004: Create configuration file and loader
+
 
 
 

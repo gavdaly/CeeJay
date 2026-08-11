@@ -1,3 +1,7 @@
+pub mod config;
+
+pub use config::Config;
+
 pub fn init_core() -> &'static str {
     "brain-core initialized"
 }

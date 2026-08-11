@@ -1,0 +1,38 @@
+[app]
+name = "Family Brain"
+host = "127.0.0.1"
+port = 8080
+env = "development"
+
+[models]
+chat_model = "gemma4"
+fallback_chat_model = "gemma3"
+vision_model = "moondream"
+fallback_vision_model = "llava"
+embedding_model = "nomic-embed-text"
+
+[ollama]
+base_url = "http://localhost:11434"
+timeout_seconds = 60
+
+[vector]
+provider = "sqlite-vec"
+dimension = 768
+collection = "family_brain"
+
+[storage]
+data_dir = "data"
+inbox_dir = "data/inbox"
+originals_dir = "data/originals"
+thumbnails_dir = "data/thumbnails"
+receipts_dir = "data/receipts"
+db_path = "data/db/brain.sqlite"
+
+[accounting]
+firefly_url = "http://localhost:8080"
+token_env_var = "FIREFLY_API_TOKEN"
+
+[ingestion]
+max_file_size_mb = 100
+chunk_size_chars = 2500
+chunk_overlap_chars = 100
