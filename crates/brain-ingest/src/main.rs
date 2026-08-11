@@ -1,4 +1,4 @@
-use anyhow::Result;
+use anyhow::{Context, Result};
 use brain_core::{
     Config, Database, FileStorageService, IngestionReport, chunk_and_store_contact,
     chunk_and_store_document, chunk_and_store_email, infer_collection, is_csv_extension,
@@ -7,7 +7,12 @@ use brain_core::{
     parse_structured_document, parse_text_document, parse_vcf_contacts, register_files, walk_inbox,
 };
 use clap::{Parser, Subcommand};
+use notify::{Config as NotifyConfig, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::event::ModifyKind;
+use std::fs;
 use std::path::PathBuf;
+use std::time::Duration;
+use tokio::sync::mpsc;
 use tracing::{info, warn};
 use tracing_subscriber::EnvFilter;
 
@@ -30,6 +35,17 @@ enum Commands {
         #[arg(long)]
         dry_run: bool,
     },
+
+    /// Watch the inbox directory and ingest new files as they appear
+    Watch {
+        /// Seconds to wait after a change before ingesting, so file writes finish
+        #[arg(long, default_value_t = 5)]
+        cooldown_seconds: u64,
+
+        /// Seconds between safety-net rescans (covers missed filesystem events)
+        #[arg(long, default_value_t = 30)]
+        poll_seconds: u64,
+    },
 }
 
 #[tokio::main]
@@ -46,10 +62,91 @@ async fn main() -> Result<()> {
 
     match cli.command {
         Commands::Scan { dry_run } => cmd_scan(&config, dry_run).await,
+        Commands::Watch {
+            cooldown_seconds,
+            poll_seconds,
+        } => cmd_watch(&config, cooldown_seconds, poll_seconds).await,
     }
 }
 
+/// Continuously ingest files dropped into the inbox. Runs an initial scan, then
+/// reacts to filesystem change events (waiting a cooldown so partially written
+/// files are not ingested too early) and rescans on a fixed interval as a
+/// safety net for events the OS never delivered. Scans are idempotent:
+/// already-registered files are reported as duplicates and skipped.
+async fn cmd_watch(config: &Config, cooldown_seconds: u64, poll_seconds: u64) -> Result<()> {
+    let inbox = &config.storage.inbox_dir;
+    fs::create_dir_all(inbox)
+        .with_context(|| format!("Failed to create inbox dir {}", inbox.display()))?;
+    info!(inbox = %inbox.display(), "Starting inbox watcher");
+
+    scan_once(config, false, true).await?;
+
+    let (notify_tx, notify_rx) = std::sync::mpsc::channel();
+    let mut watcher = RecommendedWatcher::new(notify_tx, NotifyConfig::default())
+        .context("Failed to start filesystem watcher")?;
+    watcher
+        .watch(inbox, RecursiveMode::Recursive)
+        .with_context(|| format!("Failed to watch inbox {}", inbox.display()))?;
+
+    let (tx, mut rx) = mpsc::channel(256);
+    std::thread::spawn(move || {
+        for result in notify_rx {
+            if tx.blocking_send(result).is_err() {
+                break;
+            }
+        }
+    });
+
+    let cooldown = Duration::from_secs(cooldown_seconds);
+    let mut poll = tokio::time::interval(Duration::from_secs(poll_seconds));
+    poll.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+
+    loop {
+        tokio::select! {
+            maybe = rx.recv() => match maybe {
+                Some(Ok(event)) if is_relevant(&event) => {
+                    info!(paths = ?event.paths, "Change detected; cooling down before ingest");
+                    tokio::time::sleep(cooldown).await;
+                    while rx.try_recv().is_ok() {}
+                    rescan(config).await;
+                }
+                Some(Ok(_)) => {}
+                Some(Err(err)) => warn!(error = %err, "Filesystem watcher error"),
+                None => break,
+            },
+            _ = poll.tick() => rescan(config).await,
+        }
+    }
+
+    Ok(())
+}
+
+/// Run an ingestion scan, logging failures instead of killing the watcher so a
+/// transient error (e.g. a locked database) is retried on the next event.
+async fn rescan(config: &Config) {
+    if let Err(err) = scan_once(config, false, false).await {
+        warn!(error = %err, "Scan failed; will retry on next event");
+    }
+}
+
+/// Returns true for events that can signal a new or changed file. Metadata-only
+/// modifications (permissions, access times, etc.) are ignored to avoid
+/// triggering unnecessary scans.
+fn is_relevant(event: &Event) -> bool {
+    !matches!(event.kind, EventKind::Modify(ModifyKind::Metadata(_)))
+}
+
 async fn cmd_scan(config: &Config, dry_run: bool) -> Result<()> {
+    scan_once(config, dry_run, true).await
+}
+
+/// Scan the inbox, register new files, and index them. `reindex_unchanged`
+/// controls whether previously-registered (duplicate) files are re-parsed when
+/// nothing new was imported: the watcher passes `false` so it never re-parses
+/// the whole inbox on a routine poll, while a manual `scan` keeps the full
+/// behavior (which also retries files whose earlier parse failed).
+async fn scan_once(config: &Config, dry_run: bool, reindex_unchanged: bool) -> Result<()> {
     info!(
         inbox = %config.storage.inbox_dir.display(),
         "Scanning inbox"
@@ -99,9 +196,13 @@ async fn cmd_scan(config: &Config, dry_run: bool) -> Result<()> {
     ingest_report.record_imported(report.imported);
     ingest_report.record_duplicates(report.duplicates);
 
-    index_documents(&db, &report.files, &mut ingest_report).await;
-    index_emails(&db, &storage, &report.files, &mut ingest_report).await;
-    index_contacts(&db, &report.files, &mut ingest_report).await;
+    if report.imported == 0 && !reindex_unchanged {
+        info!("No new files; skipping re-indexing");
+    } else {
+        index_documents(&db, &report.files, &mut ingest_report).await;
+        index_emails(&db, &storage, &report.files, &mut ingest_report).await;
+        index_contacts(&db, &report.files, &mut ingest_report).await;
+    }
 
     for failure in &report.failures {
         warn!(path = %failure.path, reason = %failure.reason, "Failed file");
