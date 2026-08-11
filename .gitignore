@@ -2,9 +2,11 @@
 target/
 
 # Sensitive data and local storage
-data/
+data/*
+!data/**/.gitkeep
 .env
 .env.local
+
 *.env
 *.pem
 *.key

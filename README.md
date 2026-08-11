@@ -13,11 +13,12 @@ Private, self-hosted household second brain built with Rust.
 
 ## Data Directory Structure
 
-- `data/inbox`: Place files here to be scanned and ingested.
-- `data/originals`: Irreplaceable original files stored by stable ID paths.
-- `data/thumbnails`: Web-ready photo thumbnails.
-- `data/receipts`: Local storage for financial receipt images and metadata.
-- `data/db`: Local SQLite database file (`brain.sqlite`).
+- `data/inbox/`: Dropping ground for raw files (documents, emails, photos, receipts, VCF contacts) awaiting ingestion.
+- `data/originals/`: Read-only storage for immutable original family files indexed by stable ID paths.
+- `data/thumbnails/`: Web-ready image thumbnails generated for dashboard browsing (e.g. 512px max dimension).
+- `data/receipts/`: Structured local storage for scanned/uploaded receipt images (`data/receipts/YYYY/MM/uuid.ext`).
+- `data/db/`: Contains the core SQLite database file (`brain.sqlite`) storing metadata, chunks, search indices, and vector embeddings.
+
 
 ## Getting Started
 

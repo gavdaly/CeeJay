@@ -1,8 +1,8 @@
 # Family Brain Status
 
-Last completed block: 004
+Last completed block: 005
 Current phase: Phase 0
-Next block: 005
+Next block: 006
 Last updated: 2026-08-10 20:34
 
 ## Completed
@@ -10,6 +10,8 @@ Last updated: 2026-08-10 20:34
 - 002: Write locked MVP assumptions
 - 003: Create Cargo workspace
 - 004: Create configuration file and loader
+- 005: Define data directories
+
 
 
 
