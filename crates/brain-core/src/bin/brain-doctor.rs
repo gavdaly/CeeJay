@@ -2,6 +2,14 @@ use anyhow::Result;
 use brain_core::{Config, OllamaClient};
 use std::env;
 
+const TINY_PNG_BYTES: &[u8] = &[
+    0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0xD5, 0xC4,
+    0xCB, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x60, 0xF8, 0x0F, 0x00,
+    0x01, 0x05, 0x01, 0x02, 0xDA, 0xA7, 0xBB, 0x56, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44,
+    0xAE, 0x42, 0x60, 0x82,
+];
+
 #[tokio::main]
 async fn main() -> Result<()> {
     let args: Vec<String> = env::args().collect();
@@ -12,7 +20,7 @@ async fn main() -> Result<()> {
     println!("========================================\n");
 
     // 1. Config loading check
-    print!("[1/4] Loading configuration... ");
+    print!("[1/5] Loading configuration... ");
     let config = match Config::load_default() {
         Ok(cfg) => {
             println!("✅ SUCCESS");
@@ -31,7 +39,7 @@ async fn main() -> Result<()> {
         }
     };
 
-    println!("\n[2/4] Checking required data directories...");
+    println!("\n[2/5] Checking required data directories...");
     let required_dirs = [
         ("Inbox Directory", &config.storage.inbox_dir),
         ("Originals Directory", &config.storage.originals_dir),
@@ -64,7 +72,7 @@ async fn main() -> Result<()> {
     }
 
     // 3. Ollama Connectivity Check
-    println!("\n[3/4] Checking Ollama model server connectivity...");
+    println!("\n[3/5] Checking Ollama model server connectivity...");
     let ollama_client = OllamaClient::new(&config.ollama.base_url, config.ollama.timeout_seconds);
 
     let is_ollama_online = match ollama_client.ping().await {
@@ -109,7 +117,7 @@ async fn main() -> Result<()> {
     };
 
     // 4. Embedding Check
-    println!("\n[4/4] Checking Embedding model endpoint...");
+    println!("\n[4/5] Checking Embedding model endpoint...");
     if subcommand == "check-embedding" || subcommand == "check-all" {
         if is_ollama_online {
             let test_phrase = "Family Brain vector embedding diagnostic phrase";
@@ -135,6 +143,33 @@ async fn main() -> Result<()> {
         }
     } else {
         println!("   - ℹ️ Skipped (use subcommand `check-embedding` to run specifically)");
+    }
+
+    // 5. Vision Check
+    println!("\n[5/5] Checking Vision model endpoint...");
+    if subcommand == "check-vision" || subcommand == "check-all" {
+        if is_ollama_online {
+            print!("   - Testing vision model '{}' with test image... ", config.models.vision_model);
+            match ollama_client.caption_image(&config.models.vision_model, TINY_PNG_BYTES, Some("Describe this image")).await {
+                Ok((caption, latency)) => {
+                    println!("✅ SUCCESS");
+                    println!("     • Caption Response : {}", caption.trim());
+                    println!("     • Latency          : {:.2?}", latency);
+                }
+                Err(err) => {
+                    println!("❌ FAILED");
+                    println!("     Error Details: {:#}", err);
+                    println!("     👉 Ensure vision model is pulled: `ollama pull {}`", config.models.vision_model);
+                    if subcommand == "check-vision" {
+                        missing_count += 1;
+                    }
+                }
+            }
+        } else {
+            println!("   - ⚠️ SKIPPED (Ollama server is offline)");
+        }
+    } else {
+        println!("   - ℹ️ Skipped (use subcommand `check-vision` to run specifically)");
     }
 
     println!("\n========================================");

@@ -36,6 +36,21 @@ pub struct OllamaEmbeddingResponse {
     pub embedding: Vec<f32>,
 }
 
+#[derive(Debug, Serialize)]
+pub struct OllamaGenerateRequest {
+    pub model: String,
+    pub prompt: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub images: Option<Vec<String>>,
+    pub stream: bool,
+}
+
+#[derive(Debug, Deserialize)]
+pub struct OllamaGenerateResponse {
+    pub response: String,
+}
+
+
 impl OllamaClient {
     pub fn new(base_url: impl Into<String>, timeout_secs: u64) -> Self {
         let client = reqwest::Client::builder()
@@ -126,7 +141,52 @@ impl OllamaClient {
         let elapsed = start.elapsed();
         Ok((res.embedding, elapsed))
     }
+
+    pub async fn caption_image(
+        &self,
+        model: &str,
+        image_bytes: &[u8],
+        custom_prompt: Option<&str>,
+    ) -> Result<(String, Duration)> {
+        use base64::Engine;
+        let b64_image = base64::engine::general_purpose::STANDARD.encode(image_bytes);
+        let prompt = custom_prompt.unwrap_or(
+            "Describe what is visible in this image concisely. List main objects, colors, and scene setting. Do not guess or invent names, dates, or places not explicitly written in the image."
+        );
+
+        let url = format!("{}/api/generate", self.base_url);
+        let req_payload = OllamaGenerateRequest {
+            model: model.to_string(),
+            prompt: prompt.to_string(),
+            images: Some(vec![b64_image]),
+            stream: false,
+        };
+
+        let start = Instant::now();
+        let resp = self
+            .client
+            .post(&url)
+            .json(&req_payload)
+            .send()
+            .await
+            .with_context(|| format!("Failed to request vision image captioning from Ollama at {}", url))?;
+
+        if !resp.status().is_success() {
+            let status = resp.status();
+            let err_text = resp.text().await.unwrap_or_default();
+            anyhow::bail!("Ollama vision generate API error (status {}): {}", status, err_text);
+        }
+
+        let res: OllamaGenerateResponse = resp
+            .json()
+            .await
+            .context("Failed to parse vision response JSON")?;
+
+        let elapsed = start.elapsed();
+        Ok((res.response, elapsed))
+    }
 }
+
 
 #[cfg(test)]
 mod tests {
