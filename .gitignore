@@ -1,0 +1,16 @@
+# Rust output
+target/
+
+# Sensitive data and local storage
+data/
+.env
+.env.local
+*.env
+*.pem
+*.key
+
+# OS / Editor clutter
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
