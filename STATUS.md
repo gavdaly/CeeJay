@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 018
-Current phase: Phase 2 — Core Database and Storage
-Next block: 019
-Last updated: 2026-08-10 22:05
+Last completed block: 019
+Current phase: Phase 3 — Ingestion Foundation
+Next block: 020
+Last updated: 2026-08-11 02:01
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -24,6 +24,7 @@ Last updated: 2026-08-10 22:05
 - 016: Add vector storage strategy
 - 017: Implement file storage service
 - 018: Implement hashing and duplicate detection
+- 019: Create ingestion CLI
 
 
 
@@ -48,3 +49,4 @@ Last updated: 2026-08-10 22:05
 
 ## Notes
 - Created project skeleton in family-brain directory with git tracking and ignore rules.
+- Block 019 added the `brain-ingest` CLI binary with a `scan` subcommand, tracing output, config loading, DB open/migrations, and graceful failure when the inbox is missing.

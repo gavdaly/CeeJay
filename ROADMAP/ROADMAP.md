@@ -136,7 +136,6 @@ Next to execute, in numbered order.
 
 | Block | Title | File |
 |-------|-------|------|
-| `019` | Create ingestion CLI | [019](blocks/todo/019-create-ingestion-cli.md) |
 | `020` | Implement inbox walker | [020](blocks/todo/020-implement-inbox-walker.md) |
 | `021` | Detect MIME type and file kind | [021](blocks/todo/021-detect-mime-type-and-file-kind.md) |
 | `022` | Create file registration pipeline | [022](blocks/todo/022-create-file-registration-pipeline.md) |
@@ -270,6 +269,12 @@ Completed blocks.
 | `016` | Add vector storage strategy | [016](blocks/done/016-add-vector-storage-strategy.md) |
 | `017` | Implement file storage service | [017](blocks/done/017-implement-file-storage-service.md) |
 | `018` | Implement hashing and duplicate detection | [018](blocks/done/018-implement-hashing-and-duplicate-detection.md) |
+
+### Phase 3 — Ingestion Foundation
+
+| Block | Title | File |
+|-------|-------|------|
+| `019` | Create ingestion CLI | [019](blocks/done/019-create-ingestion-cli.md) |
 
 ## Future
 
