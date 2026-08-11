@@ -1,8 +1,8 @@
 # Family Brain Status
 
-Last completed block: 007
+Last completed block: 008
 Current phase: Phase 1 — Local Services and Model Connectivity
-Next block: 008
+Next block: 009
 Last updated: 2026-08-10 20:35
 
 ## Completed
@@ -13,6 +13,8 @@ Last updated: 2026-08-10 20:35
 - 005: Define data directories
 - 006: Create health-check binary
 - 007: Create Docker Compose skeleton
+- 008: Document model pulling commands
+
 
 
 
