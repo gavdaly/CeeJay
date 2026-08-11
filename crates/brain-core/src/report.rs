@@ -20,6 +20,7 @@ pub struct IngestionReport {
     pub duplicates: usize,
     pub documents_parsed: usize,
     pub documents_needing_ocr: usize,
+    pub documents_needing_parser_upgrade: usize,
     pub failed: usize,
     pub failures: Vec<IngestFailure>,
 }
@@ -34,6 +35,7 @@ impl IngestionReport {
             duplicates: 0,
             documents_parsed: 0,
             documents_needing_ocr: 0,
+            documents_needing_parser_upgrade: 0,
             failed: 0,
             failures: Vec::new(),
         }
@@ -53,6 +55,10 @@ impl IngestionReport {
 
     pub fn record_documents_needing_ocr(&mut self, count: usize) {
         self.documents_needing_ocr += count;
+    }
+
+    pub fn record_documents_needing_parser_upgrade(&mut self, count: usize) {
+        self.documents_needing_parser_upgrade += count;
     }
 
     pub fn record_failure(&mut self, path: String, reason: String) {
@@ -88,12 +94,14 @@ impl IngestionReport {
              {:<12} {}\n\
              {:<12} {}\n\
              {:<12} {}\n\
+             {:<12} {}\n\
              {:<12} {}",
             "Discovered:", self.discovered,
             "Imported:", self.imported,
             "Duplicates:", self.duplicates,
             "Documents parsed:", self.documents_parsed,
             "Documents needing OCR:", self.documents_needing_ocr,
+            "Docs needing parser upgrade:", self.documents_needing_parser_upgrade,
             "Failed:", self.failed,
             "Total:", self.imported + self.duplicates + self.failed,
         )

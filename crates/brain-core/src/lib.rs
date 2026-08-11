@@ -1,6 +1,7 @@
 pub mod collections;
 pub mod config;
 pub mod db;
+pub mod docx_parser;
 pub mod duplicates;
 pub mod file_type;
 pub mod hashing;
@@ -17,6 +18,7 @@ pub mod vector;
 pub use config::Config;
 pub use collections::{KNOWN_COLLECTIONS, infer_collection};
 pub use db::Database;
+pub use docx_parser::{extract_docx_text, is_docx_extension, parse_docx_document};
 pub use duplicates::{FileRecord, ImportResult, find_existing_by_sha256, import_file, register_file};
 pub use file_type::{FileKind, classify_file};
 pub use hashing::sha256_hex;

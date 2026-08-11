@@ -1,7 +1,8 @@
 use anyhow::Result;
 use brain_core::{
-    Config, Database, FileStorageService, IngestionReport, infer_collection, is_pdf_extension,
-    parse_pdf_document, parse_text_document, register_files, walk_inbox,
+    Config, Database, FileStorageService, IngestionReport, infer_collection, is_docx_extension,
+    is_pdf_extension, parse_docx_document, parse_pdf_document, parse_text_document,
+    register_files, walk_inbox,
 };
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -121,9 +122,10 @@ fn report_path(db_path: &std::path::Path) -> PathBuf {
 
 /// Parse registered documents into the `documents` table and the FTS5 search
 /// index. PDFs use the dedicated PDF parser (text PDFs are indexed, scanned or
-/// broken PDFs are flagged `needs_ocr`); everything else is treated as plain
-/// text or Markdown. Non-document files are skipped; parse failures are
-/// recorded on the ingestion report.
+/// broken PDFs are flagged `needs_ocr`); DOCX files use the DOCX parser (valid
+/// ones are indexed, malformed ones are flagged `needs_parser_upgrade`);
+/// everything else is treated as plain text or Markdown. Non-document files are
+/// skipped; parse failures are recorded on the ingestion report.
 async fn index_documents(
     db: &Database,
     files: &[brain_core::RegistrationResult],
@@ -131,6 +133,7 @@ async fn index_documents(
 ) {
     let mut parsed = 0usize;
     let mut needing_ocr = 0usize;
+    let mut needing_parser_upgrade = 0usize;
 
     for file in files {
         let registered = match file {
@@ -142,6 +145,14 @@ async fn index_documents(
 
         let result = if is_pdf_extension(&registered.original_path) {
             parse_pdf_document(
+                db.pool(),
+                &registered.original_path,
+                &registered.file_id,
+                &registered.collection,
+            )
+            .await
+        } else if is_docx_extension(&registered.original_path) {
+            parse_docx_document(
                 db.pool(),
                 &registered.original_path,
                 &registered.file_id,
@@ -168,6 +179,14 @@ async fn index_documents(
                         file_id = %doc.file_id,
                         title = %doc.title,
                         "PDF has no extractable text; marked needs_ocr"
+                    );
+                } else if doc.status == "needs_parser_upgrade" {
+                    needing_parser_upgrade += 1;
+                    warn!(
+                        document_id = %doc.id,
+                        file_id = %doc.file_id,
+                        title = %doc.title,
+                        "DOCX has no extractable text; marked needs_parser_upgrade"
                     );
                 } else {
                     info!(
@@ -196,4 +215,5 @@ async fn index_documents(
 
     ingest_report.record_documents_parsed(parsed);
     ingest_report.record_documents_needing_ocr(needing_ocr);
+    ingest_report.record_documents_needing_parser_upgrade(needing_parser_upgrade);
 }
