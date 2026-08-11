@@ -1,8 +1,9 @@
 use anyhow::Result;
 use brain_core::{
     Config, Database, FileStorageService, IngestionReport, chunk_and_store_document, infer_collection,
-    is_csv_extension, is_docx_extension, is_json_extension, is_pdf_extension, parse_docx_document,
-    parse_pdf_document, parse_structured_document, parse_text_document, register_files, walk_inbox,
+    is_csv_extension, is_docx_extension, is_email_extension, is_json_extension, is_pdf_extension,
+    parse_docx_document, parse_email_document, parse_pdf_document, parse_structured_document,
+    parse_text_document, register_files, walk_inbox,
 };
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -98,6 +99,7 @@ async fn cmd_scan(config: &Config, dry_run: bool) -> Result<()> {
     ingest_report.record_duplicates(report.duplicates);
 
     index_documents(&db, &report.files, &mut ingest_report).await;
+    index_emails(&db, &report.files, &mut ingest_report).await;
 
     for failure in &report.failures {
         warn!(path = %failure.path, reason = %failure.reason, "Failed file");
@@ -253,4 +255,62 @@ async fn index_documents(
     ingest_report.record_documents_needing_ocr(needing_ocr);
     ingest_report.record_documents_needing_parser_upgrade(needing_parser_upgrade);
     ingest_report.record_chunks_created(chunks_created);
+}
+
+/// Parse registered emails into the `emails` table. Only files classified as
+/// emails (`.eml`) are handled here; malformed emails are recorded as failures
+/// so ingestion never blocks. Searchable chunks for emails are built in a
+/// later block (033).
+async fn index_emails(
+    db: &Database,
+    files: &[brain_core::RegistrationResult],
+    ingest_report: &mut IngestionReport,
+) {
+    let mut parsed = 0usize;
+
+    for file in files {
+        let registered = match file {
+            brain_core::RegistrationResult::Imported(f) | brain_core::RegistrationResult::Duplicate(f) => f,
+        };
+        if registered.file_kind != "email" {
+            continue;
+        }
+        if !is_email_extension(&registered.original_path) {
+            continue;
+        }
+
+        match parse_email_document(
+            db.pool(),
+            &registered.original_path,
+            &registered.file_id,
+            &registered.collection,
+        )
+        .await
+        {
+            Ok(Some(email)) => {
+                parsed += 1;
+                info!(
+                    email_id = %email.id,
+                    file_id = %email.file_id,
+                    subject = %email.subject,
+                    sender = %email.sender,
+                    "Imported email"
+                );
+            }
+            Ok(None) => {}
+            Err(err) => {
+                warn!(
+                    path = %registered.original_path.display(),
+                    error = %err,
+                    "Failed to parse email"
+                );
+                ingest_report.record_failure(
+                    registered.original_path.to_string_lossy().to_string(),
+                    err.to_string(),
+                );
+            }
+        }
+    }
+
+    ingest_report.record_emails_parsed(parsed);
 }
