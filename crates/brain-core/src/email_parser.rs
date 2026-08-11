@@ -4,8 +4,13 @@ use sqlx::{Pool, Sqlite};
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
+use crate::chunking::{
+    DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, TextChunk, chunk_text, delete_chunks_for_file,
+    store_chunks,
+};
 use crate::duplicates::{find_existing_by_sha256, register_file};
 use crate::hashing;
+use crate::search_index::SearchIndex;
 use crate::storage::FileStorageService;
 
 #[derive(Debug, Clone)]
@@ -155,6 +160,65 @@ pub async fn parse_email_document(
         body_html,
         collection: collection.to_string(),
     }))
+}
+
+/// Compose the searchable text for an email from its metadata and body. The
+/// metadata block (subject, sender, recipients, date) is prepended so a keyword
+/// search on any of those fields finds the email, and every chunk built from
+/// this text carries citation context.
+pub fn compose_email_searchable_text(email: &EmailRecord) -> String {
+    let mut text = format!(
+        "Subject: {}\nFrom: {}\nTo: {}\nDate: {}",
+        email.subject, email.sender, email.recipients, email.date_sent
+    );
+    if !email.cc.is_empty() {
+        text.push_str(&format!("\nCc: {}", email.cc));
+    }
+    let body = email.body_text.trim();
+    if !body.is_empty() {
+        text.push_str(&format!("\n\n{}", body));
+    }
+    text
+}
+
+/// Split an email's composed searchable text into chunks, store them in the
+/// `chunks` table (`source_type = "email"`, `source_id` = email id, `title` =
+/// subject) and index every chunk into the FTS5 `search_index` (as
+/// `source_type = "chunk"`) so emails are keyword-searchable. Existing chunks
+/// and FTS rows for the email's file are replaced first, keeping rescans
+/// idempotent. Returns the stored chunks (empty when there is no text).
+pub async fn chunk_and_store_email(
+    pool: &Pool<Sqlite>,
+    email: &EmailRecord,
+) -> Result<Vec<TextChunk>> {
+    let searchable = compose_email_searchable_text(email);
+    let bodies = chunk_text(&searchable, DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP);
+    if bodies.is_empty() {
+        return Ok(Vec::new());
+    }
+
+    let now = chrono::Utc::now().to_rfc3339();
+    let records: Vec<TextChunk> = bodies
+        .into_iter()
+        .enumerate()
+        .map(|(chunk_index, body)| TextChunk {
+            id: Uuid::new_v4().to_string(),
+            source_type: "email".to_string(),
+            source_id: email.id.clone(),
+            file_id: email.file_id.clone(),
+            chunk_index,
+            title: email.subject.clone(),
+            body,
+            collection: email.collection.clone(),
+            created_at: now.clone(),
+        })
+        .collect();
+
+    SearchIndex::delete_chunks_for_file(pool, &email.file_id).await?;
+    delete_chunks_for_file(pool, &email.file_id).await?;
+    store_chunks(pool, &records).await?;
+    SearchIndex::index_chunks(pool, &records).await?;
+    Ok(records)
 }
 
 /// Derive a file extension from a MIME content type, used when an attachment
@@ -454,6 +518,131 @@ Come over on Sunday, I'll make apple pie and a pot of tea.
             .await
             .unwrap();
         assert!(result.is_none());
+    }
+
+    #[test]
+    fn test_compose_email_searchable_text_includes_metadata_and_body() {
+        let email = EmailRecord {
+            id: "email-1".to_string(),
+            file_id: "file-1".to_string(),
+            subject: "Sunday Dinner".to_string(),
+            sender: "Grandma O'Brien <grandma@example.com>".to_string(),
+            recipients: "Family <family@example.com>".to_string(),
+            cc: "Uncle Pat <pat@example.com>".to_string(),
+            date_sent: "1974-08-12T10:30:00Z".to_string(),
+            body_text: "Come over on Sunday, I'll make apple pie.".to_string(),
+            body_html: String::new(),
+            collection: "legacy_emails".to_string(),
+        };
+
+        let text = compose_email_searchable_text(&email);
+        assert!(text.contains("Subject: Sunday Dinner"));
+        assert!(text.contains("Grandma O'Brien <grandma@example.com>"));
+        assert!(text.contains("Family <family@example.com>"));
+        assert!(text.contains("Cc: Uncle Pat <pat@example.com>"));
+        assert!(text.contains("1974-08-12T10:30:00Z"));
+        assert!(text.contains("apple pie"));
+    }
+
+    #[tokio::test]
+    async fn test_chunk_and_store_email_is_searchable() {
+        let dir = tempdir().unwrap();
+        let (db, file_id, file) = register_email_file(&dir, "sunday.eml", SAMPLE_EML).await;
+
+        let email = parse_email_document(db.pool(), &file, &file_id, "legacy_emails")
+            .await
+            .unwrap()
+            .unwrap();
+
+        let stored = chunk_and_store_email(db.pool(), &email).await.unwrap();
+        assert_eq!(stored.len(), 1);
+
+        let row: (String, String, String, String, String) = sqlx::query_as(
+            "SELECT source_type, source_id, file_id, title, collection
+             FROM chunks WHERE file_id = ?",
+        )
+        .bind(&file_id)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(row.0, "email");
+        assert_eq!(row.1, email.id);
+        assert_eq!(row.2, file_id);
+        assert_eq!(row.3, "Sunday Dinner");
+        assert_eq!(row.4, "legacy_emails");
+
+        for query in ["Sunday", "Dinner", "apple", "Grandma"] {
+            let results = crate::search_index::SearchIndex::search_fts(db.pool(), query, None, 10)
+                .await
+                .unwrap();
+            assert!(
+                results.iter().any(|r| r.title == "Sunday Dinner"),
+                "expected an FTS hit for {:?}, got {:?}",
+                query,
+                results
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn test_chunk_and_store_email_is_idempotent() {
+        let dir = tempdir().unwrap();
+        let (db, file_id, file) = register_email_file(&dir, "sunday.eml", SAMPLE_EML).await;
+
+        for _ in 0..2 {
+            let email = parse_email_document(db.pool(), &file, &file_id, "legacy_emails")
+                .await
+                .unwrap()
+                .unwrap();
+            chunk_and_store_email(db.pool(), &email).await.unwrap();
+        }
+
+        let chunk_count: i64 = sqlx::query_scalar("SELECT COUNT(*) FROM chunks WHERE file_id = ?")
+            .bind(&file_id)
+            .fetch_one(db.pool())
+            .await
+            .unwrap();
+        assert_eq!(chunk_count, 1);
+
+        let fts_count: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM search_index WHERE source_type = 'chunk'
+             AND source_id IN (SELECT id FROM chunks WHERE file_id = ?)",
+        )
+        .bind(&file_id)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(fts_count, 1);
+    }
+
+    #[tokio::test]
+    async fn test_chunk_and_store_email_splits_long_body() {
+        let dir = tempdir().unwrap();
+        let paragraph = "Grandma wrote a very long letter about growing up in Galway. ";
+        let long_eml = format!(
+            "From: Grandma <grandma@example.com>\nTo: Family <family@example.com>\n\
+             Date: Mon, 12 Aug 1974 10:30:00 +0000\nSubject: The Long Letter\n\n{}",
+            paragraph.repeat(400)
+        );
+        let (db, file_id, file) = register_email_file(&dir, "long.eml", &long_eml).await;
+
+        let email = parse_email_document(db.pool(), &file, &file_id, "legacy_emails")
+            .await
+            .unwrap()
+            .unwrap();
+
+        let stored = chunk_and_store_email(db.pool(), &email).await.unwrap();
+        assert!(stored.len() >= 2);
+
+        let indexed: i64 = sqlx::query_scalar(
+            "SELECT COUNT(*) FROM search_index WHERE source_type = 'chunk'
+             AND source_id IN (SELECT id FROM chunks WHERE file_id = ?)",
+        )
+        .bind(&file_id)
+        .fetch_one(db.pool())
+        .await
+        .unwrap();
+        assert_eq!(indexed, stored.len() as i64);
     }
 
     const ATTACHMENT_EML: &str = "\

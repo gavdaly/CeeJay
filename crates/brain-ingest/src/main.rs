@@ -1,9 +1,10 @@
 use anyhow::Result;
 use brain_core::{
-    Config, Database, FileStorageService, IngestionReport, chunk_and_store_document, infer_collection,
-    is_csv_extension, is_docx_extension, is_email_extension, is_json_extension, is_pdf_extension,
-    extract_email_attachments, parse_docx_document, parse_email_document, parse_pdf_document,
-    parse_structured_document, parse_text_document, register_files, walk_inbox,
+    Config, Database, FileStorageService, IngestionReport, chunk_and_store_document,
+    chunk_and_store_email, infer_collection, is_csv_extension, is_docx_extension,
+    is_email_extension, is_json_extension, is_pdf_extension, extract_email_attachments,
+    parse_docx_document, parse_email_document, parse_pdf_document, parse_structured_document,
+    parse_text_document, register_files, walk_inbox,
 };
 use clap::{Parser, Subcommand};
 use std::path::PathBuf;
@@ -257,10 +258,11 @@ async fn index_documents(
     ingest_report.record_chunks_created(chunks_created);
 }
 
-/// Parse registered emails into the `emails` table and extract their
-/// attachments into `originals`. Only files classified as emails (`.eml`) are
-/// handled here; malformed emails are recorded as failures so ingestion never
-/// blocks. Searchable chunks for emails are built in a later block (033).
+/// Parse registered emails into the `emails` table, extract their attachments
+/// into `originals`, and split each email into searchable chunks indexed in the
+/// `chunks` table and the FTS5 `search_index` (see `chunk_and_store_email`).
+/// Only files classified as emails (`.eml`) are handled here; malformed emails
+/// are recorded as failures so ingestion never blocks.
 async fn index_emails(
     db: &Database,
     storage: &FileStorageService,
@@ -269,6 +271,7 @@ async fn index_emails(
 ) {
     let mut parsed = 0usize;
     let mut attachments_extracted = 0usize;
+    let mut email_chunks = 0usize;
 
     for file in files {
         let registered = match file {
@@ -298,6 +301,24 @@ async fn index_emails(
                     sender = %email.sender,
                     "Imported email"
                 );
+                match chunk_and_store_email(db.pool(), &email).await {
+                    Ok(stored) => {
+                        email_chunks += stored.len();
+                        info!(email_id = %email.id, chunks = stored.len(), "Chunked email");
+                    }
+                    Err(err) => {
+                        warn!(
+                            email_id = %email.id,
+                            path = %registered.original_path.display(),
+                            error = %err,
+                            "Failed to chunk email"
+                        );
+                        ingest_report.record_failure(
+                            registered.original_path.to_string_lossy().to_string(),
+                            err.to_string(),
+                        );
+                    }
+                }
                 match extract_email_attachments(
                     db.pool(),
                     storage,
@@ -349,4 +370,5 @@ async fn index_emails(
 
     ingest_report.record_emails_parsed(parsed);
     ingest_report.record_attachments_extracted(attachments_extracted);
+    ingest_report.record_chunks_created(email_chunks);
 }

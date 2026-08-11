@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 032
+Last completed block: 033
 Current phase: Phase 5 — Email and Contact Ingestion
-Next block: 033
-Last updated: 2026-08-11 03:40
+Next block: 034
+Last updated: 2026-08-11 03:44
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -39,6 +39,7 @@ Last updated: 2026-08-11 03:40
 - 031: Parse email files
 - 032: Extract email attachments
 - 053: Scaffold web UI (completed out of order per user request; 026–052 not yet done)
+- 033: Chunk and index emails
 
 
 
@@ -77,3 +78,4 @@ Last updated: 2026-08-11 03:40
 - Block 030 connected chunks to FTS5. `SearchIndex::index_chunks` now inserts one `search_index` row per chunk (`source_type="chunk"`, `source_id` = chunk id, document title, collection, chunk body); `SearchIndex::delete_chunks_for_file` removes stale chunk FTS rows before re-chunking so reindexing stays idempotent (0 orphaned FTS rows). `chunk_and_store_document` now runs delete-FTS → delete-chunks-table → store → index-chunks, and removes the redundant whole-document FTS row once its full body lives in indexed chunks (decision #9 in `DECISIONS.md`). Verified: `cargo check` passes, 68 tests pass (3 new), and a live scan indexed 14 chunks across `addresses.csv`/`grandma.json`/`memoirs.txt`, all keyword-searchable via FTS5 (e.g. `MATCH 'Galway'` returns chunk rows with `<b>` snippets); rescan stays at 14 chunks with no orphans.
 - Block 031 added `email_parser.rs` in `brain-core` (depends on `mail-parser` 0.11.6). `parse_email_document` parses `.eml` messages with `MessageParser::new().with_minimal_headers()`, extracting subject, sender, recipients, cc, date (RFC3339), text body and HTML body, then inserts into the `emails` table. Addresses are rendered as `Name <email>`; groups are flattened; missing subjects fall back to `(no subject)`. Idempotent rescans (old row deleted first). `IngestionReport` gained `emails_parsed`; `scan` gained an `index_emails` step dispatching files classified as `email` to the parser (malformed `.eml` recorded as failures). Verified: `cargo check` passes, 73 tests pass (5 new), and a live scan imported `data/inbox/legacy_emails/easter-1976.eml` into the `emails` table (subject/sender/recipients/cc/date all correct), with rescan idempotent.
 - Block 032 added `extract_email_attachments` to `email_parser.rs`: it parses the `.eml` again, walks `message.attachments()`, writes each part (with a filename, including nameless inline binaries given a content-type-derived name) to a temp file, stores it in `data/originals` via `FileStorageService`, registers it in `files` with `source_type=email_attachment` (new `003_email_attachments.sql` migration adds the `email_attachments` link table plus a guarded `files.source_type` column defaulting to `inbox`), and inserts an `email_attachments` row linking `email_id` → `file_id`. Re-runs are idempotent: SHA-256 dedup reuses existing file records so no duplicate rows, and old links are cascade-deleted with the previous email row. `register_file`/`import_file` now take a `source_type` argument (inbox registration passes `inbox`). `IngestionReport` gained `attachments_extracted`; `brain-ingest scan` calls the extractor after each email parse. Verified: `cargo check` passes, 75 tests pass (2 new), and a live scan extracted a `.jpg` (photo) and `.pdf` (document) attachment linked to their email, with rescan idempotent (2 files / 2 links, no growth).
+- Block 033 added `compose_email_searchable_text` and `chunk_and_store_email` to `email_parser.rs`. Emails are now searchable: `compose_email_searchable_text` prepends a metadata block (subject, from, to, date, cc) to the text body so searching any of those fields finds the email, and `chunk_and_store_email` splits the composed text with the existing `chunk_text` (~2500 chars), stores chunks in the `chunks` table as `source_type="email"`, `source_id` = email id, `title` = subject (citation metadata, joinable back to the email row), and indexes each chunk into the FTS5 `search_index` as `source_type="chunk"`. Re-runs are idempotent (old chunks + FTS rows deleted by file_id first). `brain-ingest scan` now chunks every parsed email and counts email chunks in `chunks_created`. Verified: `cargo check` passes, 79 tests pass (4 new), and a live scan made `easter-1976.eml` searchable — subject phrase (`Easter Sunday`), sender (`Granny Collins`), and body phrase (`hot cross buns`) all return the email with snippets; rescan stays at 1 chunk / 1 FTS row with no orphans.
