@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 019
+Last completed block: 020
 Current phase: Phase 3 — Ingestion Foundation
-Next block: 020
-Last updated: 2026-08-11 02:01
+Next block: 021
+Last updated: 2026-08-11 02:06
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -25,7 +25,7 @@ Last updated: 2026-08-11 02:01
 - 017: Implement file storage service
 - 018: Implement hashing and duplicate detection
 - 019: Create ingestion CLI
-
+- 020: Implement inbox walker
 
 
 
@@ -50,3 +50,4 @@ Last updated: 2026-08-11 02:01
 ## Notes
 - Created project skeleton in family-brain directory with git tracking and ignore rules.
 - Block 019 added the `brain-ingest` CLI binary with a `scan` subcommand, tracing output, config loading, DB open/migrations, and graceful failure when the inbox is missing.
+- Block 020 added `walk_inbox` in `brain-core` using `walkdir`, skipping hidden files/dirs and temp/backup files, sorted output, plus a `scan --dry-run` flag that lists candidate files and logs the total count.

@@ -136,7 +136,6 @@ Next to execute, in numbered order.
 
 | Block | Title | File |
 |-------|-------|------|
-| `020` | Implement inbox walker | [020](blocks/todo/020-implement-inbox-walker.md) |
 | `021` | Detect MIME type and file kind | [021](blocks/todo/021-detect-mime-type-and-file-kind.md) |
 | `022` | Create file registration pipeline | [022](blocks/todo/022-create-file-registration-pipeline.md) |
 | `023` | Add ingestion report output | [023](blocks/todo/023-add-ingestion-report-output.md) |
@@ -275,6 +274,7 @@ Completed blocks.
 | Block | Title | File |
 |-------|-------|------|
 | `019` | Create ingestion CLI | [019](blocks/done/019-create-ingestion-cli.md) |
+| `020` | Implement inbox walker | [020](blocks/done/020-implement-inbox-walker.md) |
 
 ## Future
 

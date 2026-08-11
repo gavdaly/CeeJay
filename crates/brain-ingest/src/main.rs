@@ -1,7 +1,7 @@
 use anyhow::Result;
-use brain_core::{Config, Database};
+use brain_core::{walk_inbox, Config, Database};
 use clap::{Parser, Subcommand};
-use tracing::{info, warn};
+use tracing::info;
 use tracing_subscriber::EnvFilter;
 
 #[derive(Debug, Parser)]
@@ -18,7 +18,11 @@ struct Cli {
 #[derive(Debug, Subcommand)]
 enum Commands {
     /// Scan the inbox directory and register new files
-    Scan,
+    Scan {
+        /// List candidate files without registering them
+        #[arg(long)]
+        dry_run: bool,
+    },
 }
 
 #[tokio::main]
@@ -34,31 +38,30 @@ async fn main() -> Result<()> {
     };
 
     match cli.command {
-        Commands::Scan => cmd_scan(&config).await,
+        Commands::Scan { dry_run } => cmd_scan(&config, dry_run).await,
     }
 }
 
-async fn cmd_scan(config: &Config) -> Result<()> {
+async fn cmd_scan(config: &Config, dry_run: bool) -> Result<()> {
     info!(
         inbox = %config.storage.inbox_dir.display(),
         "Scanning inbox"
     );
 
-    if !config.storage.inbox_dir.exists() {
-        warn!(
-            inbox = %config.storage.inbox_dir.display(),
-            "Inbox directory missing"
-        );
-        anyhow::bail!(
-            "Inbox directory does not exist: {}",
-            config.storage.inbox_dir.display()
-        );
+    let files = walk_inbox(&config.storage.inbox_dir)?;
+    info!(count = files.len(), "Found candidate files in inbox");
+
+    if dry_run {
+        for path in &files {
+            println!("{}", path.display());
+        }
+        return Ok(());
     }
 
     let db = Database::connect(&config.storage.db_path).await?;
     db.run_migrations().await?;
     info!(db = %config.storage.db_path.display(), "Database ready");
 
-    info!("Scan complete. No files registered yet (walker arrives in block 020).");
+    info!("Scan complete. File registration pipeline arrives in a later block.");
     Ok(())
 }
