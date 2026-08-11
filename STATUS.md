@@ -1,8 +1,8 @@
 # Family Brain Status
 
-Last completed block: 014
+Last completed block: 015
 Current phase: Phase 2 — Core Database and Storage
-Next block: 015
+Next block: 016
 Last updated: 2026-08-10 20:42
 
 ## Completed
@@ -20,6 +20,8 @@ Last updated: 2026-08-10 20:42
 - 012: Record Firefly III setup instructions
 - 013: Add SQLite support
 - 014: Create initial schema migration
+- 015: Add FTS5 search index
+
 
 
 

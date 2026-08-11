@@ -43,8 +43,15 @@ impl Database {
             .await
             .context("Failed to execute 001_initial.sql migration")?;
 
+        let fts5_migration = include_str!("../../../migrations/002_fts5.sql");
+        sqlx::raw_sql(fts5_migration)
+            .execute(&self.pool)
+            .await
+            .context("Failed to execute 002_fts5.sql migration")?;
+
         Ok(())
     }
+
 
 }
 
