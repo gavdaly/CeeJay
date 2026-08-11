@@ -37,19 +37,15 @@ impl Database {
     }
 
     pub async fn run_migrations(&self) -> Result<()> {
-        sqlx::query(
-            "CREATE TABLE IF NOT EXISTS _schema_migrations (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL,
-                applied_at TEXT NOT NULL
-            );",
-        )
-        .execute(&self.pool)
-        .await
-        .context("Failed to execute initial schema migrations setup")?;
+        let initial_migration = include_str!("../../../migrations/001_initial.sql");
+        sqlx::raw_sql(initial_migration)
+            .execute(&self.pool)
+            .await
+            .context("Failed to execute 001_initial.sql migration")?;
 
         Ok(())
     }
+
 }
 
 #[cfg(test)]
@@ -58,13 +54,36 @@ mod tests {
     use tempfile::tempdir;
 
     #[tokio::test]
-    async fn test_database_connection() {
+    async fn test_database_connection_and_initial_migration() {
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("test_brain.sqlite");
 
         let db = Database::connect(&db_path).await.expect("Failed to connect");
-        db.run_migrations().await.expect("Failed to run migrations");
+        db.run_migrations().await.expect("Failed to run 001_initial.sql migration");
 
         assert!(db_path.exists());
+
+        // Verify table existence in sqlite_master
+        let tables: Vec<String> = sqlx::query_scalar(
+            "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
+        )
+        .fetch_all(db.pool())
+        .await
+        .expect("Failed to query tables");
+
+        let expected_tables = vec![
+            "files", "documents", "emails", "photos",
+            "contacts", "receipts", "chunks", "chat_messages"
+        ];
+
+        for expected in expected_tables {
+            assert!(
+                tables.contains(&expected.to_string()),
+                "Expected table '{}' to exist, found: {:?}",
+                expected,
+                tables
+            );
+        }
     }
+
 }

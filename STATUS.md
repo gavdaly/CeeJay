@@ -1,9 +1,9 @@
 # Family Brain Status
 
-Last completed block: 013
+Last completed block: 014
 Current phase: Phase 2 — Core Database and Storage
-Next block: 014
-Last updated: 2026-08-10 20:40
+Next block: 015
+Last updated: 2026-08-10 20:42
 
 ## Completed
 - 001: Initialize repository and status tracking
@@ -19,6 +19,8 @@ Last updated: 2026-08-10 20:40
 - 011: Build vision model connectivity checker
 - 012: Record Firefly III setup instructions
 - 013: Add SQLite support
+- 014: Create initial schema migration
+
 
 
 
