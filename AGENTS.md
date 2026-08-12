@@ -56,8 +56,17 @@ local LLM chat interface. A full 15-minute block-based execution roadmap lives i
 ## Verification commands
 
 - `cargo check` — verify the Rust workspace compiles.
+- `cargo fmt --all -- --check` — verify formatting.
+- `cargo clippy --workspace --all-targets -- -D warnings` — verify lints.
 - `cargo run --bin brain-doctor` — verify config, directories, and model connectivity.
 - `cargo run --bin brain-ingest -- scan` — run ingestion against `data/inbox`.
+
+## Pre-commit checks
+
+`scripts/hooks/pre-commit` runs `cargo fmt --check` and
+`cargo clippy --workspace --all-targets -- -D warnings` before every commit.
+Enable it per clone with `git config core.hooksPath scripts/hooks`. If a commit
+is rejected, fix the reported issue, re-stage, and retry.
 
 ## Target repository layout
 
@@ -81,6 +90,8 @@ local LLM chat interface. A full 15-minute block-based execution roadmap lives i
         backup.sh
         import-sample.sh
         e2e-check.sh
+        hooks/
+          pre-commit
       data/
         inbox/
         originals/

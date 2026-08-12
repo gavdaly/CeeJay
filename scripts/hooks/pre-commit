@@ -1,0 +1,18 @@
+#!/usr/bin/env bash
+#
+# Pre-commit hook: format check + clippy before every commit.
+#
+# Install (once, per clone) with:
+#   git config core.hooksPath scripts/hooks
+#
+# The checks run against the whole Rust workspace (staged + unstaged changes).
+# If this fails, fix the reported issues, `git add` your changes, and retry.
+set -euo pipefail
+
+echo "==> cargo fmt --all -- --check"
+cargo fmt --all -- --check
+
+echo "==> cargo clippy --workspace --all-targets -- -D warnings"
+cargo clippy --workspace --all-targets -- -D warnings
+
+echo "==> format + clippy checks passed"
