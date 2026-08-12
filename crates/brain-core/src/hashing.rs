@@ -6,6 +6,12 @@ use std::path::Path;
 
 const BUFFER_SIZE: usize = 65536;
 
+/// Compute the lowercase hex SHA-256 digest of the file at `path`, streaming
+/// the contents in fixed-size buffers.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be opened or read.
 pub fn sha256_hex<P: AsRef<Path>>(path: P) -> Result<String> {
     let path = path.as_ref();
     let file = File::open(path)
@@ -13,7 +19,7 @@ pub fn sha256_hex<P: AsRef<Path>>(path: P) -> Result<String> {
 
     let mut reader = BufReader::new(file);
     let mut hasher = Sha256::new();
-    let mut buffer = [0u8; BUFFER_SIZE];
+    let mut buffer = vec![0u8; BUFFER_SIZE];
 
     loop {
         let n = reader

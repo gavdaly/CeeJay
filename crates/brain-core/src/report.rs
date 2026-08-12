@@ -31,6 +31,7 @@ pub struct IngestionReport {
 }
 
 impl IngestionReport {
+    #[must_use]
     pub fn new(discovered: usize) -> Self {
         Self {
             started_at: chrono::Utc::now().to_rfc3339(),
@@ -101,19 +102,26 @@ impl IngestionReport {
     }
 
     /// Write the report as pretty JSON to `path`, creating parent directories.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the parent directory cannot be created, the report
+    /// cannot be serialized, or the file cannot be written.
     pub fn write_to(&self, path: &Path) -> Result<()> {
         if let Some(parent) = path.parent() {
             std::fs::create_dir_all(parent).with_context(|| {
                 format!("Failed to create report directory: {}", parent.display())
             })?;
         }
-        let json = serde_json::to_string_pretty(self).context("Failed to serialize ingestion report")?;
+        let json =
+            serde_json::to_string_pretty(self).context("Failed to serialize ingestion report")?;
         std::fs::write(path, json)
             .with_context(|| format!("Failed to write ingestion report: {}", path.display()))?;
         Ok(())
     }
 
     /// Render a human-readable summary table.
+    #[must_use]
     pub fn summary_table(&self) -> String {
         format!(
             "Ingestion summary\n\
@@ -131,19 +139,32 @@ impl IngestionReport {
              {:<12} {}\n\
              {:<12} {}\n\
              {:<12} {}",
-            "Discovered:", self.discovered,
-            "Imported:", self.imported,
-            "Duplicates:", self.duplicates,
-            "Documents parsed:", self.documents_parsed,
-            "Documents needing OCR:", self.documents_needing_ocr,
-            "Docs needing parser upgrade:", self.documents_needing_parser_upgrade,
-            "Emails parsed:", self.emails_parsed,
-            "Attachments extracted:", self.attachments_extracted,
-            "Contacts parsed:", self.contacts_parsed,
-            "Contacts needing parser upgrade:", self.contacts_needing_parser_upgrade,
-            "Chunks created:", self.chunks_created,
-            "Failed:", self.failed,
-            "Total:", self.imported + self.duplicates + self.failed,
+            "Discovered:",
+            self.discovered,
+            "Imported:",
+            self.imported,
+            "Duplicates:",
+            self.duplicates,
+            "Documents parsed:",
+            self.documents_parsed,
+            "Documents needing OCR:",
+            self.documents_needing_ocr,
+            "Docs needing parser upgrade:",
+            self.documents_needing_parser_upgrade,
+            "Emails parsed:",
+            self.emails_parsed,
+            "Attachments extracted:",
+            self.attachments_extracted,
+            "Contacts parsed:",
+            self.contacts_parsed,
+            "Contacts needing parser upgrade:",
+            self.contacts_needing_parser_upgrade,
+            "Chunks created:",
+            self.chunks_created,
+            "Failed:",
+            self.failed,
+            "Total:",
+            self.imported + self.duplicates + self.failed,
         )
     }
 }

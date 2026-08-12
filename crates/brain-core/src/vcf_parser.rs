@@ -1,11 +1,12 @@
 use anyhow::{Context, Result};
 use sqlx::{Pool, Sqlite};
+use std::fmt::Write as _;
 use std::path::Path;
 use uuid::Uuid;
 
 use crate::chunking::{
-    DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, TextChunk, chunk_text, delete_chunks_for_file,
-    delete_source_chunks, store_chunks,
+    chunk_text, delete_chunks_for_file, delete_source_chunks, store_chunks, TextChunk,
+    DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE,
 };
 use crate::search_index::SearchIndex;
 
@@ -24,13 +25,14 @@ pub struct ContactRecord {
 }
 
 /// True when the file extension marks a vCard contact file.
+#[must_use]
 pub fn is_vcf_extension(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|ext| ext.to_str())
-            .map(|ext| ext.to_lowercase())
+            .map(str::to_lowercase)
             .as_deref(),
-        Some("vcf") | Some("vcard")
+        Some("vcf" | "vcard")
     )
 }
 
@@ -94,8 +96,8 @@ fn quoted_printable_decode(s: &str) -> String {
             && bytes[i + 1].is_ascii_hexdigit()
             && bytes[i + 2].is_ascii_hexdigit()
         {
-            let hi = (bytes[i + 1] as char).to_digit(16).unwrap() as u8;
-            let lo = (bytes[i + 2] as char).to_digit(16).unwrap() as u8;
+            let hi = u8::try_from((bytes[i + 1] as char).to_digit(16).unwrap()).unwrap_or(0);
+            let lo = u8::try_from((bytes[i + 2] as char).to_digit(16).unwrap()).unwrap_or(0);
             out.push(hi * 16 + lo);
             i += 3;
         } else if bytes[i] == b'=' && (i + 1 >= bytes.len() || bytes[i + 1] == b'\n') {
@@ -118,7 +120,7 @@ fn unescape_vcard(value: &str) -> String {
     while let Some(ch) = chars.next() {
         if ch == '\\' {
             match chars.peek().copied() {
-                Some('n') | Some('N') => {
+                Some('n' | 'N') => {
                     out.push('\n');
                     chars.next();
                 }
@@ -152,8 +154,8 @@ fn parse_property_line(line: &str) -> Option<(String, String, String)> {
         None => (header, ""),
     };
     let params_upper = params.to_uppercase();
-    let is_qp = params_upper.contains("ENCODING=QUOTED-PRINTABLE")
-        || params_upper.contains("ENCODING=Q");
+    let is_qp =
+        params_upper.contains("ENCODING=QUOTED-PRINTABLE") || params_upper.contains("ENCODING=Q");
     let value = if is_qp {
         quoted_printable_decode(value)
     } else {
@@ -196,13 +198,26 @@ fn push_unique(list: &mut Vec<String>, value: &str) {
     if value.is_empty() {
         return;
     }
-    if !list.iter().any(|existing| existing.eq_ignore_ascii_case(value)) {
+    if !list
+        .iter()
+        .any(|existing| existing.eq_ignore_ascii_case(value))
+    {
         list.push(value.to_string());
     }
 }
 
+/// Fields extracted from one vCard entry: name, emails, phones, organization,
+/// and notes (in that order).
+type VCardFields = (
+    Option<String>,
+    Vec<String>,
+    Vec<String>,
+    Option<String>,
+    Option<String>,
+);
+
 /// Extract the fields this block cares about from one vCard entry.
-fn parse_vcard(card: &[String]) -> (Option<String>, Vec<String>, Vec<String>, Option<String>, Option<String>) {
+fn parse_vcard(card: &[String]) -> VCardFields {
     let mut fn_name: Option<String> = None;
     let mut n_value: Option<String> = None;
     let mut emails: Vec<String> = Vec::new();
@@ -238,10 +253,8 @@ fn parse_vcard(card: &[String]) -> (Option<String>, Vec<String>, Vec<String>, Op
                         .map(String::from);
                 }
             }
-            "NOTE" => {
-                if note.is_none() {
-                    note = Some(value);
-                }
+            "NOTE" if note.is_none() => {
+                note = Some(value);
             }
             _ => {}
         }
@@ -263,6 +276,11 @@ fn parse_vcard(card: &[String]) -> (Option<String>, Vec<String>, Vec<String>, Op
 /// row holding the raw VCF text with `status = "needs_parser_upgrade"` so
 /// ingestion never blocks. Re-parsing the same `file_id` replaces previous
 /// contact rows, keeping scans idempotent.
+///
+/// # Errors
+///
+/// Returns an error if the vCard file cannot be read or any contact row cannot
+/// be stored.
 pub async fn parse_vcf_contacts(
     pool: &Pool<Sqlite>,
     src_path: &Path,
@@ -303,11 +321,13 @@ pub async fn parse_vcf_contacts(
                 pool,
                 file_id,
                 collection,
-                &name,
-                &phones,
-                &emails,
-                org.as_deref(),
-                note.as_deref(),
+                &NewContact {
+                    name: &name,
+                    phones: &phones,
+                    emails: &emails,
+                    org: org.as_deref(),
+                    notes: note.as_deref(),
+                },
                 "indexed",
             )
             .await?,
@@ -324,11 +344,13 @@ pub async fn parse_vcf_contacts(
                 pool,
                 file_id,
                 collection,
-                fallback_name,
-                &[],
-                &[],
-                None,
-                Some(&raw),
+                &NewContact {
+                    name: fallback_name,
+                    phones: &[],
+                    emails: &[],
+                    org: None,
+                    notes: Some(&raw),
+                },
                 "needs_parser_upgrade",
             )
             .await?,
@@ -338,21 +360,28 @@ pub async fn parse_vcf_contacts(
     Ok(Some(records))
 }
 
+/// Fields for inserting a new contact row.
+struct NewContact<'a> {
+    name: &'a str,
+    phones: &'a [String],
+    emails: &'a [String],
+    org: Option<&'a str>,
+    notes: Option<&'a str>,
+}
+
 async fn insert_contact(
     pool: &Pool<Sqlite>,
     file_id: &str,
     collection: &str,
-    name: &str,
-    phones: &[String],
-    emails: &[String],
-    org: Option<&str>,
-    notes: Option<&str>,
+    contact: &NewContact<'_>,
     status: &str,
 ) -> Result<ContactRecord> {
     let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
-    let phones_json = serde_json::to_string(phones).context("Failed to serialize contact phones")?;
-    let emails_json = serde_json::to_string(emails).context("Failed to serialize contact emails")?;
+    let phones_json =
+        serde_json::to_string(contact.phones).context("Failed to serialize contact phones")?;
+    let emails_json =
+        serde_json::to_string(contact.emails).context("Failed to serialize contact emails")?;
 
     sqlx::query(
         "INSERT INTO contacts
@@ -361,11 +390,11 @@ async fn insert_contact(
     )
     .bind(&id)
     .bind(file_id)
-    .bind(name)
+    .bind(contact.name)
     .bind(&phones_json)
     .bind(&emails_json)
-    .bind(org)
-    .bind(notes)
+    .bind(contact.org)
+    .bind(contact.notes)
     .bind(collection)
     .bind(status)
     .bind(&now)
@@ -376,11 +405,11 @@ async fn insert_contact(
     Ok(ContactRecord {
         id,
         file_id: file_id.to_string(),
-        name: name.to_string(),
-        phones: phones.to_vec(),
-        emails: emails.to_vec(),
-        organization: org.map(String::from),
-        notes: notes.map(String::from),
+        name: contact.name.to_string(),
+        phones: contact.phones.to_vec(),
+        emails: contact.emails.to_vec(),
+        organization: contact.org.map(String::from),
+        notes: contact.notes.map(String::from),
         collection: collection.to_string(),
         status: status.to_string(),
     })
@@ -390,6 +419,7 @@ async fn insert_contact(
 /// block (name, phones, emails, organization, notes) is prepended so a keyword
 /// search on any of those fields finds the contact, and every chunk built from
 /// this text carries citation context.
+#[must_use]
 pub fn compose_contact_searchable_text(contact: &ContactRecord) -> String {
     let mut text = format!(
         "Name: {}\nPhone: {}\nEmail: {}",
@@ -397,11 +427,15 @@ pub fn compose_contact_searchable_text(contact: &ContactRecord) -> String {
         contact.phones.join(", "),
         contact.emails.join(", ")
     );
-    if let Some(org) = contact.organization.as_deref().filter(|s| !s.trim().is_empty()) {
-        text.push_str(&format!("\nOrganization: {}", org));
+    if let Some(org) = contact
+        .organization
+        .as_deref()
+        .filter(|s| !s.trim().is_empty())
+    {
+        let _ = write!(text, "\nOrganization: {org}");
     }
     if let Some(notes) = contact.notes.as_deref().filter(|s| !s.trim().is_empty()) {
-        text.push_str(&format!("\nNotes: {}", notes));
+        let _ = write!(text, "\nNotes: {notes}");
     }
     text
 }
@@ -414,6 +448,10 @@ pub fn compose_contact_searchable_text(contact: &ContactRecord) -> String {
 /// and FTS rows for this contact are replaced first, keeping rescans idempotent
 /// even when several contacts share one source file. Returns the stored chunks
 /// (empty when there is no text).
+///
+/// # Errors
+///
+/// Returns an error if chunking or any database operation fails.
 pub async fn chunk_and_store_contact(
     pool: &Pool<Sqlite>,
     contact: &ContactRecord,
@@ -451,7 +489,7 @@ pub async fn chunk_and_store_contact(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Database, register_files};
+    use crate::{register_files, Database};
     use std::path::PathBuf;
     use tempfile::tempdir;
 
@@ -548,7 +586,10 @@ END:VCARD
 
     #[test]
     fn test_build_name_from_n() {
-        assert_eq!(build_name_from_n("O'Brien;Mary;;;").as_deref(), Some("Mary O'Brien"));
+        assert_eq!(
+            build_name_from_n("O'Brien;Mary;;;").as_deref(),
+            Some("Mary O'Brien")
+        );
         assert_eq!(build_name_from_n(";;;"), None);
     }
 
@@ -573,13 +614,12 @@ END:VCARD
         let uwe = contacts.iter().find(|c| c.name == "Uwe Dübbers").unwrap();
         assert_eq!(uwe.emails, vec!["uwe@example.com"]);
 
-        let row: (String, String) = sqlx::query_as(
-            "SELECT phones_json, emails_json FROM contacts WHERE id = ?",
-        )
-        .bind(&mary.id)
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
+        let row: (String, String) =
+            sqlx::query_as("SELECT phones_json, emails_json FROM contacts WHERE id = ?")
+                .bind(&mary.id)
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
         let phones: Vec<String> = serde_json::from_str(&row.0).unwrap();
         let emails: Vec<String> = serde_json::from_str(&row.1).unwrap();
         assert_eq!(phones.len(), 2);
@@ -610,7 +650,8 @@ END:VCARD
     #[tokio::test]
     async fn test_parse_vcf_contacts_falls_back_for_unparseable_file() {
         let dir = tempdir().unwrap();
-        let (db, file_id, file) = register_contact_file(&dir, "broken.vcf", "BEGIN:VCARD\nNOPE\n").await;
+        let (db, file_id, file) =
+            register_contact_file(&dir, "broken.vcf", "BEGIN:VCARD\nNOPE\n").await;
 
         let contacts = parse_vcf_contacts(db.pool(), &file, &file_id, "legacy_contacts")
             .await
@@ -619,7 +660,11 @@ END:VCARD
 
         assert_eq!(contacts.len(), 1);
         assert_eq!(contacts[0].status, "needs_parser_upgrade");
-        assert!(contacts[0].notes.as_deref().unwrap_or("").contains("BEGIN:VCARD"));
+        assert!(contacts[0]
+            .notes
+            .as_deref()
+            .unwrap_or("")
+            .contains("BEGIN:VCARD"));
     }
 
     #[tokio::test]
@@ -678,10 +723,7 @@ END:VCARD
             .await
             .unwrap()
             .unwrap();
-        let mary = contacts
-            .iter()
-            .find(|c| c.name == "Mary O'Brien")
-            .unwrap();
+        let mary = contacts.iter().find(|c| c.name == "Mary O'Brien").unwrap();
 
         let stored = chunk_and_store_contact(db.pool(), mary).await.unwrap();
         assert_eq!(stored.len(), 1);
@@ -707,9 +749,7 @@ END:VCARD
                 .unwrap();
             assert!(
                 results.iter().any(|r| r.title == "Mary O'Brien"),
-                "expected an FTS hit for {:?}, got {:?}",
-                query,
-                results
+                "expected an FTS hit for {query:?}, got {results:?}"
             );
         }
     }
@@ -750,7 +790,7 @@ END:VCARD
             .fetch_one(db.pool())
             .await
             .unwrap();
-            assert_eq!(fts_for, 1, "no orphan FTS rows for contact {}", name);
+            assert_eq!(fts_for, 1, "no orphan FTS rows for contact {name}");
         }
     }
 }

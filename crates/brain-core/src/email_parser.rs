@@ -1,12 +1,13 @@
 use anyhow::{Context, Result};
-use mail_parser::{Addr, Address, MimeHeaders, MessageParser, PartType};
+use mail_parser::{Addr, Address, MessageParser, MimeHeaders, PartType};
 use sqlx::{Pool, Sqlite};
+use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use uuid::Uuid;
 
 use crate::chunking::{
-    DEFAULT_CHUNK_OVERLAP, DEFAULT_CHUNK_SIZE, TextChunk, chunk_text, delete_chunks_for_file,
-    store_chunks,
+    chunk_text, delete_chunks_for_file, store_chunks, TextChunk, DEFAULT_CHUNK_OVERLAP,
+    DEFAULT_CHUNK_SIZE,
 };
 use crate::duplicates::{find_existing_by_sha256, register_file};
 use crate::hashing;
@@ -40,11 +41,12 @@ pub struct EmailAttachment {
 }
 
 /// True when the file extension marks an RFC822 email message.
+#[must_use]
 pub fn is_email_extension(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|ext| ext.to_str())
-            .map(|ext| ext.to_lowercase())
+            .map(str::to_lowercase)
             .as_deref(),
         Some("eml")
     )
@@ -56,8 +58,8 @@ fn format_addr(addr: &Addr) -> String {
     let name = addr.name().map(str::trim).filter(|n| !n.is_empty());
     let address = addr.address().map(str::trim).filter(|a| !a.is_empty());
     match (name, address) {
-        (Some(name), Some(address)) if name != address => format!("{} <{}>", name, address),
-        (Some(name), Some(_)) | (Some(name), None) => name.to_string(),
+        (Some(name), Some(address)) if name != address => format!("{name} <{address}>"),
+        (Some(name), Some(_) | None) => name.to_string(),
         (None, Some(address)) => address.to_string(),
         (None, None) => String::new(),
     }
@@ -80,6 +82,11 @@ fn format_address_field(address: Option<&Address>) -> String {
 /// Parse an `.eml` file into the `emails` table. Returns `Ok(None)` when the
 /// file is not an email so callers can skip it. Re-parsing the same `file_id`
 /// replaces the previous email row, keeping scans idempotent.
+///
+/// # Errors
+///
+/// Returns an error if the email file cannot be read, the message cannot be
+/// parsed, or the email row cannot be stored.
 pub async fn parse_email_document(
     pool: &Pool<Sqlite>,
     src_path: &Path,
@@ -100,7 +107,7 @@ pub async fn parse_email_document(
 
     let subject = message
         .subject()
-        .map(|s| s.to_string())
+        .map(std::string::ToString::to_string)
         .filter(|s| !s.trim().is_empty())
         .unwrap_or_else(|| "(no subject)".to_string());
     let sender = format_address_field(message.from());
@@ -108,7 +115,7 @@ pub async fn parse_email_document(
     let cc = format_address_field(message.cc());
     let date_sent = message
         .date()
-        .map(|date| date.to_rfc3339())
+        .map(mail_parser::DateTime::to_rfc3339)
         .unwrap_or_default();
     let body_text = message
         .body_text(0)
@@ -166,17 +173,18 @@ pub async fn parse_email_document(
 /// metadata block (subject, sender, recipients, date) is prepended so a keyword
 /// search on any of those fields finds the email, and every chunk built from
 /// this text carries citation context.
+#[must_use]
 pub fn compose_email_searchable_text(email: &EmailRecord) -> String {
     let mut text = format!(
         "Subject: {}\nFrom: {}\nTo: {}\nDate: {}",
         email.subject, email.sender, email.recipients, email.date_sent
     );
     if !email.cc.is_empty() {
-        text.push_str(&format!("\nCc: {}", email.cc));
+        let _ = write!(text, "\nCc: {}", email.cc);
     }
     let body = email.body_text.trim();
     if !body.is_empty() {
-        text.push_str(&format!("\n\n{}", body));
+        let _ = write!(text, "\n\n{body}");
     }
     text
 }
@@ -187,6 +195,10 @@ pub fn compose_email_searchable_text(email: &EmailRecord) -> String {
 /// `source_type = "chunk"`) so emails are keyword-searchable. Existing chunks
 /// and FTS rows for the email's file are replaced first, keeping rescans
 /// idempotent. Returns the stored chunks (empty when there is no text).
+///
+/// # Errors
+///
+/// Returns an error if chunking or any database operation fails.
 pub async fn chunk_and_store_email(
     pool: &Pool<Sqlite>,
     email: &EmailRecord,
@@ -224,7 +236,13 @@ pub async fn chunk_and_store_email(
 /// Derive a file extension from a MIME content type, used when an attachment
 /// part has no usable filename.
 fn extension_for_content_type(content_type: &str) -> &'static str {
-    match content_type.to_lowercase().split(';').next().unwrap_or("").trim() {
+    match content_type
+        .to_lowercase()
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+    {
         "image/jpeg" => "jpg",
         "image/png" => "png",
         "image/gif" => "gif",
@@ -266,14 +284,13 @@ fn attachment_filename(part: &mail_parser::MessagePart<'_>) -> Option<PathBuf> {
         })
         .unwrap_or_default();
 
-    let mut name = match name {
-        Some(name) => name,
-        None => {
-            if content_type.starts_with("text/") {
-                return None;
-            }
-            "attachment".to_string()
+    let mut name = if let Some(name) = name {
+        name
+    } else {
+        if content_type.starts_with("text/") {
+            return None;
         }
+        "attachment".to_string()
     };
 
     let has_extension = Path::new(&name)
@@ -282,7 +299,7 @@ fn attachment_filename(part: &mail_parser::MessagePart<'_>) -> Option<PathBuf> {
     if !has_extension {
         let derived = extension_for_content_type(&content_type);
         if derived != "bin" {
-            name = format!("{}.{}", name, derived);
+            name = format!("{name}.{derived}");
         }
     }
 
@@ -295,6 +312,11 @@ fn attachment_filename(part: &mail_parser::MessagePart<'_>) -> Option<PathBuf> {
 /// already registered by SHA-256 links to the existing file record instead of
 /// being stored again, and the old links are removed with the previous email
 /// row during parsing.
+///
+/// # Errors
+///
+/// Returns an error if the email cannot be read or parsed, an attachment
+/// cannot be extracted or stored, or any database operation fails.
 pub async fn extract_email_attachments(
     pool: &Pool<Sqlite>,
     storage: &FileStorageService,
@@ -325,17 +347,21 @@ pub async fn extract_email_attachments(
             continue;
         }
 
-        let temp_dir = tempfile::tempdir()
-            .context("Failed to create temporary directory for attachment")?;
+        let temp_dir =
+            tempfile::tempdir().context("Failed to create temporary directory for attachment")?;
         let temp_path = temp_dir.path().join(&name);
         std::fs::write(&temp_path, contents).with_context(|| {
-            format!("Failed to write attachment to temporary file: {}", temp_path.display())
+            format!(
+                "Failed to write attachment to temporary file: {}",
+                temp_path.display()
+            )
         })?;
 
         let sha256 = hashing::sha256_hex(&temp_path)?;
-        let (file_id, mime_type, size_bytes) = match find_existing_by_sha256(pool, &sha256).await? {
-            Some(existing) => (existing.id, existing.mime_type, existing.size_bytes),
-            None => {
+        let (file_id, mime_type, size_bytes) =
+            if let Some(existing) = find_existing_by_sha256(pool, &sha256).await? {
+                (existing.id, existing.mime_type, existing.size_bytes)
+            } else {
                 let stored = storage.store_original(&temp_path)?;
                 let provenance = format!("{}#attachment:{}", src_path.display(), name.display());
                 register_file(
@@ -348,13 +374,16 @@ pub async fn extract_email_attachments(
                     "email_attachment",
                 )
                 .await?;
-                (stored.file_id, stored.mime_type, stored.size_bytes as i64)
-            }
-        };
+                let size_bytes = i64::try_from(stored.size_bytes)
+                    .context("attachment size does not fit in i64")?;
+                (stored.file_id, stored.mime_type, size_bytes)
+            };
 
-        let content_id = part.content_id().map(|cid| cid.to_string());
+        let content_id = part.content_id().map(std::string::ToString::to_string);
         let is_inline = matches!(part.body, PartType::InlineBinary(_))
-            || part.content_disposition().is_some_and(|cd| cd.is_inline());
+            || part
+                .content_disposition()
+                .is_some_and(mail_parser::ContentType::is_inline);
 
         let link_id = Uuid::new_v4().to_string();
         let now = chrono::Utc::now().to_rfc3339();
@@ -370,7 +399,7 @@ pub async fn extract_email_attachments(
         .bind(name.to_string_lossy().to_string())
         .bind(&mime_type)
         .bind(size_bytes)
-        .bind(is_inline as i64)
+        .bind(i64::from(is_inline))
         .bind(&content_id)
         .bind(&now)
         .execute(pool)
@@ -395,7 +424,7 @@ pub async fn extract_email_attachments(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Database, FileStorageService, RegistrationResult, register_files};
+    use crate::{register_files, Database, FileStorageService, RegistrationResult};
     use std::path::PathBuf;
     use tempfile::tempdir;
 
@@ -577,9 +606,7 @@ Come over on Sunday, I'll make apple pie and a pot of tea.
                 .unwrap();
             assert!(
                 results.iter().any(|r| r.title == "Sunday Dinner"),
-                "expected an FTS hit for {:?}, got {:?}",
-                query,
-                results
+                "expected an FTS hit for {query:?}, got {results:?}"
             );
         }
     }
@@ -642,7 +669,7 @@ Come over on Sunday, I'll make apple pie and a pot of tea.
         .fetch_one(db.pool())
         .await
         .unwrap();
-        assert_eq!(indexed, stored.len() as i64);
+        assert_eq!(indexed, i64::try_from(stored.len()).unwrap());
     }
 
     const ATTACHMENT_EML: &str = "\
@@ -682,8 +709,7 @@ aW5saW5lLXBob3RvLWJ5dGVz
     #[tokio::test]
     async fn test_extract_email_attachments_stores_and_links() {
         let dir = tempdir().unwrap();
-        let (db, file_id, file) =
-            register_email_file(&dir, "photos.eml", ATTACHMENT_EML).await;
+        let (db, file_id, file) = register_email_file(&dir, "photos.eml", ATTACHMENT_EML).await;
 
         let email = parse_email_document(db.pool(), &file, &file_id, "legacy_emails")
             .await
@@ -691,15 +717,10 @@ aW5saW5lLXBob3RvLWJ5dGVz
             .unwrap();
 
         let storage = FileStorageService::new(dir.path().join("originals"));
-        let attachments = extract_email_attachments(
-            db.pool(),
-            &storage,
-            &file,
-            &email.id,
-            "legacy_emails",
-        )
-        .await
-        .unwrap();
+        let attachments =
+            extract_email_attachments(db.pool(), &storage, &file, &email.id, "legacy_emails")
+                .await
+                .unwrap();
 
         assert_eq!(attachments.len(), 3);
 
@@ -739,19 +760,20 @@ aW5saW5lLXBob3RvLWJ5dGVz
         .unwrap();
         assert!(
             source_types.contains(&"email_attachment".to_string()),
-            "attachments registered with source_type email_attachment: {:?}",
-            source_types
+            "attachments registered with source_type email_attachment: {source_types:?}"
         );
 
         for attachment in &attachments {
-            let (kind, stored): (String, String) = sqlx::query_as(
-                "SELECT file_kind, stored_path FROM files WHERE id = ?",
-            )
-            .bind(&attachment.file_id)
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
-            assert!(std::path::Path::new(&stored).exists(), "stored original exists");
+            let (kind, stored): (String, String) =
+                sqlx::query_as("SELECT file_kind, stored_path FROM files WHERE id = ?")
+                    .bind(&attachment.file_id)
+                    .fetch_one(db.pool())
+                    .await
+                    .unwrap();
+            assert!(
+                std::path::Path::new(&stored).exists(),
+                "stored original exists"
+            );
             match attachment.original_name.as_str() {
                 "beach.jpg" | "attachment.jpg" => assert_eq!(kind, "photo"),
                 "receipt.pdf" => assert_eq!(kind, "document"),
@@ -763,8 +785,7 @@ aW5saW5lLXBob3RvLWJ5dGVz
     #[tokio::test]
     async fn test_extract_email_attachments_is_idempotent() {
         let dir = tempdir().unwrap();
-        let (db, file_id, file) =
-            register_email_file(&dir, "photos.eml", ATTACHMENT_EML).await;
+        let (db, file_id, file) = register_email_file(&dir, "photos.eml", ATTACHMENT_EML).await;
 
         let storage = FileStorageService::new(dir.path().join("originals"));
 
@@ -772,23 +793,17 @@ aW5saW5lLXBob3RvLWJ5dGVz
             .await
             .unwrap()
             .unwrap();
-        let first = extract_email_attachments(
-            db.pool(),
-            &storage,
-            &file,
-            &first_email.id,
-            "legacy_emails",
-        )
-        .await
-        .unwrap();
+        let first =
+            extract_email_attachments(db.pool(), &storage, &file, &first_email.id, "legacy_emails")
+                .await
+                .unwrap();
         assert_eq!(first.len(), 3);
 
-        let files_before: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM files WHERE source_type = 'email_attachment'",
-        )
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
+        let files_before: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM files WHERE source_type = 'email_attachment'")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
         assert_eq!(files_before, 3);
 
         let second_email = parse_email_document(db.pool(), &file, &file_id, "legacy_emails")
@@ -806,13 +821,15 @@ aW5saW5lLXBob3RvLWJ5dGVz
         .unwrap();
         assert_eq!(second.len(), 3);
 
-        let files_after: i64 = sqlx::query_scalar(
-            "SELECT COUNT(*) FROM files WHERE source_type = 'email_attachment'",
-        )
-        .fetch_one(db.pool())
-        .await
-        .unwrap();
-        assert_eq!(files_after, files_before, "no duplicate file rows on rescan");
+        let files_after: i64 =
+            sqlx::query_scalar("SELECT COUNT(*) FROM files WHERE source_type = 'email_attachment'")
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
+        assert_eq!(
+            files_after, files_before,
+            "no duplicate file rows on rescan"
+        );
 
         let links: i64 =
             sqlx::query_scalar("SELECT COUNT(*) FROM email_attachments WHERE email_id = ?")

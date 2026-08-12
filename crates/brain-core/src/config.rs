@@ -68,12 +68,27 @@ pub struct Config {
 }
 
 impl Config {
+    /// Load configuration from a TOML file at `path`, then apply environment
+    /// variable overrides.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the file cannot be read, is not valid TOML, or an
+    /// environment override fails to parse.
     pub fn load_from_file<P: AsRef<Path>>(path: P) -> Result<Self> {
         let path = path.as_ref();
-        let content = fs::read_to_string(path)
-            .with_context(|| format!("Failed to read configuration file at path: {}", path.display()))?;
-        let mut config: Config = toml::from_str(&content)
-            .with_context(|| format!("Failed to parse configuration TOML file at path: {}", path.display()))?;
+        let content = fs::read_to_string(path).with_context(|| {
+            format!(
+                "Failed to read configuration file at path: {}",
+                path.display()
+            )
+        })?;
+        let mut config: Config = toml::from_str(&content).with_context(|| {
+            format!(
+                "Failed to parse configuration TOML file at path: {}",
+                path.display()
+            )
+        })?;
         config.apply_env_overrides()?;
         Ok(config)
     }
@@ -85,7 +100,7 @@ impl Config {
         if let Ok(port) = std::env::var("APP_PORT") {
             self.app.port = port
                 .parse()
-                .with_context(|| format!("Invalid APP_PORT: {}", port))?;
+                .with_context(|| format!("Invalid APP_PORT: {port}"))?;
         }
         if let Ok(env) = std::env::var("APP_ENV") {
             self.app.env = env;
@@ -99,6 +114,13 @@ impl Config {
         Ok(())
     }
 
+    /// Load configuration from `config/default.toml` (or the workspace-relative
+    /// path when run from a subdirectory).
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if no default configuration file can be found or if it
+    /// fails to load.
     pub fn load_default() -> Result<Self> {
         let default_path = Path::new("config/default.toml");
         if default_path.exists() {

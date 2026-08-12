@@ -17,17 +17,19 @@ pub struct DocumentRecord {
 }
 
 /// True when the file extension marks a plain-text or Markdown document.
+#[must_use]
 pub fn is_text_extension(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|ext| ext.to_str())
-            .map(|ext| ext.to_lowercase())
+            .map(str::to_lowercase)
             .as_deref(),
         Some("txt" | "md" | "markdown")
     )
 }
 
 /// Fall back to the filename stem (without extension) as the document title.
+#[must_use]
 pub fn title_from_filename(path: &Path) -> String {
     path.file_stem()
         .map(|stem| stem.to_string_lossy().trim().to_string())
@@ -53,7 +55,7 @@ fn format_for_path(path: &Path) -> String {
     match path
         .extension()
         .and_then(|ext| ext.to_str())
-        .map(|ext| ext.to_lowercase())
+        .map(str::to_lowercase)
         .as_deref()
     {
         Some("md" | "markdown") => "markdown".to_string(),
@@ -65,6 +67,11 @@ fn format_for_path(path: &Path) -> String {
 /// search index. Returns `Ok(None)` when the file is not a text document so
 /// callers can skip it. Re-parsing the same `file_id` replaces the previous
 /// document row, keeping scans idempotent.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read, the document row cannot be
+/// stored, or the FTS5 index update fails.
 pub async fn parse_text_document(
     pool: &Pool<Sqlite>,
     src_path: &Path,
@@ -83,12 +90,11 @@ pub async fn parse_text_document(
     let id = Uuid::new_v4().to_string();
     let now = chrono::Utc::now().to_rfc3339();
 
-    let old_ids: Vec<String> =
-        sqlx::query_scalar("SELECT id FROM documents WHERE file_id = ?")
-            .bind(file_id)
-            .fetch_all(pool)
-            .await
-            .context("Failed to find previous document rows")?;
+    let old_ids: Vec<String> = sqlx::query_scalar("SELECT id FROM documents WHERE file_id = ?")
+        .bind(file_id)
+        .fetch_all(pool)
+        .await
+        .context("Failed to find previous document rows")?;
     for old_id in &old_ids {
         SearchIndex::delete_source(pool, "document", old_id).await?;
     }
@@ -142,7 +148,7 @@ pub async fn parse_text_document(
 mod tests {
     use super::*;
     use crate::search_index::SearchIndex;
-    use crate::{Database, FileStorageService, RegistrationResult, register_files};
+    use crate::{register_files, Database, FileStorageService, RegistrationResult};
     use std::path::PathBuf;
     use tempfile::tempdir;
 
@@ -208,9 +214,12 @@ mod tests {
     #[tokio::test]
     async fn test_parse_markdown_uses_h1_title() {
         let dir = tempdir().unwrap();
-        let (db, file_id, file) =
-            register_text_file(&dir, "notes.md", "# Family Recipe\n\nGrandma's apple pie rules.\n")
-                .await;
+        let (db, file_id, file) = register_text_file(
+            &dir,
+            "notes.md",
+            "# Family Recipe\n\nGrandma's apple pie rules.\n",
+        )
+        .await;
 
         let doc = parse_text_document(db.pool(), &file, &file_id, "household_documents")
             .await

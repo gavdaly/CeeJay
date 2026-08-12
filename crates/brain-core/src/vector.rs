@@ -40,12 +40,14 @@ pub struct InMemoryVectorStore {
 }
 
 impl InMemoryVectorStore {
+    #[must_use]
     pub fn new() -> Self {
         Self {
             records: Arc::new(RwLock::new(HashMap::new())),
         }
     }
 
+    #[must_use]
     pub fn cosine_similarity(a: &[f32], b: &[f32]) -> f32 {
         if a.len() != b.len() || a.is_empty() {
             return 0.0;
@@ -95,7 +97,11 @@ impl VectorStore for InMemoryVectorStore {
             })
             .collect();
 
-        matches.sort_by(|a, b| b.score.partial_cmp(&a.score).unwrap_or(std::cmp::Ordering::Equal));
+        matches.sort_by(|a, b| {
+            b.score
+                .partial_cmp(&a.score)
+                .unwrap_or(std::cmp::Ordering::Equal)
+        });
         matches.truncate(top_k);
 
         Ok(matches)

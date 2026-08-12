@@ -5,7 +5,7 @@ use std::path::Path;
 use uuid::Uuid;
 
 use crate::search_index::{SearchIndex, SearchIndexRow};
-use crate::text_parser::{DocumentRecord, title_from_filename};
+use crate::text_parser::{title_from_filename, DocumentRecord};
 
 /// Structured files (CSV/JSON) larger than this many bytes are truncated to
 /// the first N bytes before parsing, keeping the MVP safe from pathological
@@ -13,22 +13,24 @@ use crate::text_parser::{DocumentRecord, title_from_filename};
 const MAX_STRUCTURED_BYTES: usize = 1_000_000;
 
 /// True when the file extension marks a CSV document.
+#[must_use]
 pub fn is_csv_extension(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|ext| ext.to_str())
-            .map(|ext| ext.to_lowercase())
+            .map(str::to_lowercase)
             .as_deref(),
         Some("csv")
     )
 }
 
 /// True when the file extension marks a JSON document.
+#[must_use]
 pub fn is_json_extension(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|ext| ext.to_str())
-            .map(|ext| ext.to_lowercase())
+            .map(str::to_lowercase)
             .as_deref(),
         Some("json")
     )
@@ -38,6 +40,10 @@ pub fn is_json_extension(path: &Path) -> bool {
 /// so column names are searchable; each following record becomes one line with
 /// its fields joined by ` | `. Quoted fields (commas, embedded newlines) are
 /// handled by the csv crate.
+///
+/// # Errors
+///
+/// Returns an error if the CSV headers or any record cannot be read.
 pub fn parse_csv_to_text(bytes: &[u8]) -> Result<String> {
     let mut reader = csv::ReaderBuilder::new()
         .has_headers(true)
@@ -46,9 +52,7 @@ pub fn parse_csv_to_text(bytes: &[u8]) -> Result<String> {
 
     let mut text = String::new();
 
-    let headers = reader
-        .headers()
-        .context("Failed to read CSV headers")?;
+    let headers = reader.headers().context("Failed to read CSV headers")?;
     text.push_str(&headers.iter().collect::<Vec<_>>().join(" | "));
     text.push('\n');
 
@@ -64,9 +68,12 @@ pub fn parse_csv_to_text(bytes: &[u8]) -> Result<String> {
 /// Render a JSON value as searchable text. Top-level objects become one
 /// `key: value` line per key (nested values summarized), which reads well for
 /// structured household files; anything else is pretty-printed.
+///
+/// # Errors
+///
+/// Returns an error if the bytes are not valid JSON.
 pub fn parse_json_to_text(bytes: &[u8]) -> Result<String> {
-    let value: Value =
-        serde_json::from_slice(bytes).with_context(|| "JSON is not valid")?;
+    let value: Value = serde_json::from_slice(bytes).with_context(|| "JSON is not valid")?;
     Ok(summarize_json(&value))
 }
 
@@ -119,6 +126,11 @@ async fn remove_existing_document(pool: &Pool<Sqlite>, file_id: &str) -> Result<
 /// the first `MAX_STRUCTURED_BYTES` bytes. Malformed files are recorded with
 /// status `needs_parser_upgrade` (partial metadata only) so ingestion never
 /// blocks. Returns `Ok(None)` for files that are neither CSV nor JSON.
+///
+/// # Errors
+///
+/// Returns an error if the file cannot be read or the document cannot be
+/// stored or indexed.
 pub async fn parse_structured_document(
     pool: &Pool<Sqlite>,
     src_path: &Path,
@@ -225,7 +237,7 @@ pub async fn parse_structured_document(
 mod tests {
     use super::*;
     use crate::search_index::SearchIndex;
-    use crate::{Database, FileStorageService, RegistrationResult, register_files};
+    use crate::{register_files, Database, FileStorageService, RegistrationResult};
     use std::path::PathBuf;
     use tempfile::tempdir;
 
@@ -257,8 +269,10 @@ mod tests {
 
     #[test]
     fn test_parse_csv_to_text_includes_headers() {
-        let text = parse_csv_to_text(b"name,relation,birthplace\nMae,Grandma,Galway\nTom,Uncle,Limerick\n")
-            .unwrap();
+        let text = parse_csv_to_text(
+            b"name,relation,birthplace\nMae,Grandma,Galway\nTom,Uncle,Limerick\n",
+        )
+        .unwrap();
         assert!(text.contains("name | relation | birthplace"));
         assert!(text.contains("Mae | Grandma | Galway"));
         assert!(text.contains("Tom | Uncle | Limerick"));
@@ -305,11 +319,12 @@ mod tests {
         assert_eq!(doc.status, "indexed");
         assert!(doc.body.contains("Galway"));
 
-        let row: (String, String) = sqlx::query_as("SELECT status, body FROM documents WHERE id = ?")
-            .bind(&doc.id)
-            .fetch_one(db.pool())
-            .await
-            .unwrap();
+        let row: (String, String) =
+            sqlx::query_as("SELECT status, body FROM documents WHERE id = ?")
+                .bind(&doc.id)
+                .fetch_one(db.pool())
+                .await
+                .unwrap();
         assert_eq!(row.0, "indexed");
         assert!(row.1.contains("Galway"));
 
@@ -349,8 +364,7 @@ mod tests {
     #[tokio::test]
     async fn test_broken_json_is_marked_needs_parser_upgrade() {
         let dir = tempdir().unwrap();
-        let (db, file_id, file) =
-            register_file(&dir, "broken.json", b"{not valid json").await;
+        let (db, file_id, file) = register_file(&dir, "broken.json", b"{not valid json").await;
 
         let doc = parse_structured_document(db.pool(), &file, &file_id, "household_documents")
             .await
@@ -415,9 +429,11 @@ mod tests {
     #[tokio::test]
     async fn test_large_structured_file_is_truncated() {
         let dir = tempdir().unwrap();
-        let large_json = format!("{{\"value\":\"{}\"}}", "x".repeat(MAX_STRUCTURED_BYTES + 10));
-        let (db, file_id, file) =
-            register_file(&dir, "large.json", large_json.as_bytes()).await;
+        let large_json = format!(
+            "{{\"value\":\"{}\"}}",
+            "x".repeat(MAX_STRUCTURED_BYTES + 10)
+        );
+        let (db, file_id, file) = register_file(&dir, "large.json", large_json.as_bytes()).await;
 
         let doc = parse_structured_document(db.pool(), &file, &file_id, "household_documents")
             .await

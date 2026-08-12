@@ -10,6 +10,7 @@ pub enum FileKind {
 }
 
 impl FileKind {
+    #[must_use]
     pub fn as_str(&self) -> &'static str {
         match self {
             FileKind::Document => "document",
@@ -23,10 +24,10 @@ impl FileKind {
 
 fn kind_from_extension(extension: &str) -> FileKind {
     match extension {
-        "txt" | "md" | "markdown" | "pdf" | "docx" | "doc" | "odt" | "rtf" | "csv"
-        | "json" | "html" | "htm" | "xls" | "xlsx" | "ppt" | "pptx" => FileKind::Document,
-        "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "heif" | "tif" | "tiff"
-        | "bmp" | "raw" | "cr2" | "nef" | "arw" => FileKind::Photo,
+        "txt" | "md" | "markdown" | "pdf" | "docx" | "doc" | "odt" | "rtf" | "csv" | "json"
+        | "html" | "htm" | "xls" | "xlsx" | "ppt" | "pptx" => FileKind::Document,
+        "jpg" | "jpeg" | "png" | "gif" | "webp" | "heic" | "heif" | "tif" | "tiff" | "bmp"
+        | "raw" | "cr2" | "nef" | "arw" => FileKind::Photo,
         "eml" | "msg" | "mbox" => FileKind::Email,
         "vcf" | "vcard" => FileKind::Contact,
         _ => FileKind::Unknown,
@@ -64,11 +65,12 @@ fn mime_from_extension(extension: &str) -> Option<&'static str> {
 /// Classify a file by extension, returning the MIME type and file kind.
 /// Falls back to `application/octet-stream` and `unknown` when the extension
 /// is not recognized.
+#[must_use]
 pub fn classify_file(path: &Path) -> (String, FileKind) {
     let extension = path
         .extension()
         .and_then(|ext| ext.to_str())
-        .map(|ext| ext.to_lowercase())
+        .map(str::to_lowercase)
         .unwrap_or_default();
 
     let mime = mime_from_extension(&extension).unwrap_or("application/octet-stream");

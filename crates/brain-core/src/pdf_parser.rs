@@ -4,14 +4,15 @@ use std::path::Path;
 use uuid::Uuid;
 
 use crate::search_index::{SearchIndex, SearchIndexRow};
-use crate::text_parser::{DocumentRecord, title_from_filename};
+use crate::text_parser::{title_from_filename, DocumentRecord};
 
 /// True when the file extension marks a PDF document.
+#[must_use]
 pub fn is_pdf_extension(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|ext| ext.to_str())
-            .map(|ext| ext.to_lowercase())
+            .map(str::to_lowercase)
             .as_deref(),
         Some("pdf")
     )
@@ -19,9 +20,13 @@ pub fn is_pdf_extension(path: &Path) -> bool {
 
 /// Extract readable text from a PDF. Returns an empty string when no text can
 /// be extracted (for example a scanned, image-only PDF).
+///
+/// # Errors
+///
+/// Returns an error if the PDF text layer cannot be extracted.
 pub fn extract_pdf_text(bytes: &[u8]) -> Result<String> {
-    let text = pdf_extract::extract_text_from_mem(bytes)
-        .with_context(|| "PDF text extraction failed")?;
+    let text =
+        pdf_extract::extract_text_from_mem(bytes).with_context(|| "PDF text extraction failed")?;
     Ok(text.trim().to_string())
 }
 
@@ -51,6 +56,11 @@ async fn remove_existing_document(pool: &Pool<Sqlite>, file_id: &str) -> Result<
 /// When extraction fails or yields no text the document is still recorded with
 /// status `needs_ocr` (partial metadata only) so ingestion never blocks on a
 /// scanned or broken PDF. Returns `Ok(None)` for files that are not PDFs.
+///
+/// # Errors
+///
+/// Returns an error if the PDF cannot be read or the document cannot be stored
+/// or indexed.
 pub async fn parse_pdf_document(
     pool: &Pool<Sqlite>,
     src_path: &Path,
@@ -131,7 +141,7 @@ pub async fn parse_pdf_document(
 mod tests {
     use super::*;
     use crate::search_index::SearchIndex;
-    use crate::{Database, FileStorageService, register_files};
+    use crate::{register_files, Database, FileStorageService};
     use std::path::PathBuf;
     use tempfile::tempdir;
 
@@ -152,7 +162,7 @@ mod tests {
               /Contents 4 0 R /Resources << /Font << /F1 5 0 R >> >> >>\nendobj\n",
         );
 
-        let content = format!("BT /F1 24 Tf 72 720 Td ({}) Tj ET\n", text);
+        let content = format!("BT /F1 24 Tf 72 720 Td ({text}) Tj ET\n");
         let o4 = out.len();
         out.extend_from_slice(
             format!(
@@ -171,10 +181,10 @@ mod tests {
         let xref_offset = out.len();
         out.extend_from_slice(b"xref\n0 6\n0000000000 65535 f \n");
         for offset in [o1, o2, o3, o4, o5] {
-            out.extend_from_slice(format!("{:010} 00000 n \n", offset).as_bytes());
+            out.extend_from_slice(format!("{offset:010} 00000 n \n").as_bytes());
         }
         out.extend_from_slice(b"trailer\n<< /Size 6 /Root 1 0 R >>\nstartxref\n");
-        out.extend_from_slice(format!("{}\n%%EOF\n", xref_offset).as_bytes());
+        out.extend_from_slice(format!("{xref_offset}\n%%EOF\n").as_bytes());
         out
     }
 

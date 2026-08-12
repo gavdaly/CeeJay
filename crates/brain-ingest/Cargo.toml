@@ -2,6 +2,12 @@
 name = "brain-ingest"
 version = "0.1.0"
 edition = "2021"
+description = "Ingestion pipeline crate for Family Brain"
+license = "MIT"
+repository = "https://github.com/gavdaly/CeeJay"
+readme = "../../README.md"
+keywords = ["family", "brain", "search", "llm", "self-hosted"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 brain-core = { path = "../brain-core" }
@@ -13,3 +19,6 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 clap = { workspace = true }
 notify = { workspace = true }
+
+[lints]
+workspace = true

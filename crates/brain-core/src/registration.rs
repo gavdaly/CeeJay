@@ -2,7 +2,7 @@ use anyhow::Result;
 use sqlx::{Pool, Sqlite};
 use std::path::Path;
 
-use crate::duplicates::{ImportResult, import_file};
+use crate::duplicates::{import_file, ImportResult};
 use crate::report::IngestFailure;
 use crate::storage::FileStorageService;
 
@@ -34,6 +34,11 @@ pub struct RegistrationReport {
 /// carries its own collection (inferred from the inbox folder). Returns a
 /// file ID for every processed file (existing or new) so downstream parsers
 /// can attach their own records.
+///
+/// # Errors
+///
+/// Per-file failures are collected in the report rather than returned; this
+/// function errors only on unexpected internal failures.
 pub async fn register_files(
     pool: &Pool<Sqlite>,
     storage: &FileStorageService,
@@ -86,6 +91,10 @@ pub async fn register_files(
 }
 
 /// Look up the file ID for a registered file (used by downstream parsers).
+///
+/// # Errors
+///
+/// Returns an error if the files table query fails.
 pub async fn file_id_by_path(pool: &Pool<Sqlite>, original_path: &Path) -> Result<Option<String>> {
     let id: Option<String> = sqlx::query_scalar(
         "SELECT id FROM files WHERE original_path = ? ORDER BY created_at DESC LIMIT 1",
@@ -119,7 +128,10 @@ mod tests {
         std::fs::write(&a, "hello letter").unwrap();
         std::fs::write(&b, b"\xff\xd8\xff\xe0fakejpeg").unwrap();
 
-        let paths = vec![(a.clone(), "household_documents".to_string()), (b.clone(), "household_documents".to_string())];
+        let paths = vec![
+            (a.clone(), "household_documents".to_string()),
+            (b.clone(), "household_documents".to_string()),
+        ];
         let report = register_files(db.pool(), &storage, &paths).await.unwrap();
 
         assert_eq!(report.imported, 2);

@@ -7,14 +7,15 @@ use std::path::Path;
 use uuid::Uuid;
 
 use crate::search_index::{SearchIndex, SearchIndexRow};
-use crate::text_parser::{DocumentRecord, title_from_filename};
+use crate::text_parser::{title_from_filename, DocumentRecord};
 
 /// True when the file extension marks a DOCX document.
+#[must_use]
 pub fn is_docx_extension(path: &Path) -> bool {
     matches!(
         path.extension()
             .and_then(|ext| ext.to_str())
-            .map(|ext| ext.to_lowercase())
+            .map(str::to_lowercase)
             .as_deref(),
         Some("docx")
     )
@@ -24,6 +25,11 @@ pub fn is_docx_extension(path: &Path) -> bool {
 /// body lives in `word/document.xml`; the text is carried by `<w:t>` elements
 /// inside `<w:p>` paragraphs. Returns an empty string when no text can be
 /// extracted (for example when the archive or the XML is malformed).
+///
+/// # Errors
+///
+/// Returns an error if the DOCX is not a valid ZIP archive, lacks
+/// `word/document.xml`, or the XML cannot be parsed.
 pub fn extract_docx_text(bytes: &[u8]) -> Result<String> {
     let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))
         .with_context(|| "DOCX is not a valid ZIP archive")?;
@@ -96,6 +102,11 @@ async fn remove_existing_document(pool: &Pool<Sqlite>, file_id: &str) -> Result<
 /// archive or XML cannot be read the document is still recorded with status
 /// `needs_parser_upgrade` (partial metadata only) so ingestion never blocks on
 /// a malformed DOCX. Returns `Ok(None)` for files that are not DOCX.
+///
+/// # Errors
+///
+/// Returns an error if the DOCX cannot be read or the document cannot be
+/// stored or indexed.
 pub async fn parse_docx_document(
     pool: &Pool<Sqlite>,
     src_path: &Path,
@@ -179,7 +190,7 @@ pub async fn parse_docx_document(
 mod tests {
     use super::*;
     use crate::search_index::SearchIndex;
-    use crate::{Database, FileStorageService, RegistrationResult, register_files};
+    use crate::{register_files, Database, FileStorageService, RegistrationResult};
     use std::io::Write;
     use std::path::PathBuf;
     use tempfile::tempdir;
@@ -188,18 +199,15 @@ mod tests {
     fn minimal_docx_bytes(text: &str) -> Vec<u8> {
         let cursor = std::io::Cursor::new(Vec::new());
         let mut zip_writer = zip::ZipWriter::new(cursor);
-        let options =
-            zip::write::SimpleFileOptions::default().compression_method(zip::CompressionMethod::Stored);
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
 
         let document_xml = format!(
             "<?xml version=\"1.0\" encoding=\"UTF-8\" standalone=\"yes\"?>\
              <w:document xmlns:w=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\">\
-             <w:body><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:body></w:document>",
-            text
+             <w:body><w:p><w:r><w:t>{text}</w:t></w:r></w:p></w:body></w:document>"
         );
-        zip_writer
-            .start_file("word/document.xml", options)
-            .unwrap();
+        zip_writer.start_file("word/document.xml", options).unwrap();
         zip_writer.write_all(document_xml.as_bytes()).unwrap();
         zip_writer.finish().unwrap().into_inner()
     }
@@ -240,9 +248,12 @@ mod tests {
     #[tokio::test]
     async fn test_parse_docx_becomes_searchable() {
         let dir = tempdir().unwrap();
-        let (db, file_id, file) =
-            register_docx_file(&dir, "family-tree.docx", &minimal_docx_bytes("We are the Browns."))
-                .await;
+        let (db, file_id, file) = register_docx_file(
+            &dir,
+            "family-tree.docx",
+            &minimal_docx_bytes("We are the Browns."),
+        )
+        .await;
 
         let doc = parse_docx_document(db.pool(), &file, &file_id, "household_documents")
             .await
@@ -311,8 +322,12 @@ mod tests {
     #[tokio::test]
     async fn test_parse_docx_is_idempotent() {
         let dir = tempdir().unwrap();
-        let (db, file_id, file) =
-            register_docx_file(&dir, "letter.docx", &minimal_docx_bytes("A precious memory.")).await;
+        let (db, file_id, file) = register_docx_file(
+            &dir,
+            "letter.docx",
+            &minimal_docx_bytes("A precious memory."),
+        )
+        .await;
 
         for _ in 0..2 {
             parse_docx_document(db.pool(), &file, &file_id, "household_documents")

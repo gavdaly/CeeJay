@@ -50,7 +50,6 @@ pub struct OllamaGenerateResponse {
     pub response: String,
 }
 
-
 impl OllamaClient {
     pub fn new(base_url: impl Into<String>, timeout_secs: u64) -> Self {
         let client = reqwest::Client::builder()
@@ -64,10 +63,17 @@ impl OllamaClient {
         }
     }
 
+    #[must_use]
     pub fn base_url(&self) -> &str {
         &self.base_url
     }
 
+    /// Ping the Ollama `/api/version` endpoint and return the version string.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the server cannot be reached, returns a non-success
+    /// status, or the version payload cannot be parsed.
     pub async fn ping(&self) -> Result<String> {
         let url = format!("{}/api/version", self.base_url);
         let resp = self
@@ -75,7 +81,7 @@ impl OllamaClient {
             .get(&url)
             .send()
             .await
-            .with_context(|| format!("Failed to connect to Ollama server at {}", url))?;
+            .with_context(|| format!("Failed to connect to Ollama server at {url}"))?;
 
         if !resp.status().is_success() {
             anyhow::bail!("Ollama server returned status code: {}", resp.status());
@@ -89,14 +95,17 @@ impl OllamaClient {
         Ok(ver.version)
     }
 
+    /// List installed model names from the Ollama `/api/tags` endpoint.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the request fails, the endpoint returns a
+    /// non-success status, or the tags payload cannot be parsed.
     pub async fn list_models(&self) -> Result<Vec<String>> {
         let url = format!("{}/api/tags", self.base_url);
-        let resp = self
-            .client
-            .get(&url)
-            .send()
-            .await
-            .with_context(|| format!("Failed to fetch models from Ollama tags endpoint at {}", url))?;
+        let resp = self.client.get(&url).send().await.with_context(|| {
+            format!("Failed to fetch models from Ollama tags endpoint at {url}")
+        })?;
 
         if !resp.status().is_success() {
             anyhow::bail!("Ollama tags endpoint returned status: {}", resp.status());
@@ -110,6 +119,12 @@ impl OllamaClient {
         Ok(tags.models.into_iter().map(|m| m.name).collect())
     }
 
+    /// Embed `text` with `model`, returning the vector and the elapsed time.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the request fails, the endpoint returns a
+    /// non-success status, or the embedding payload cannot be parsed.
     pub async fn embed_text(&self, model: &str, text: &str) -> Result<(Vec<f32>, Duration)> {
         let url = format!("{}/api/embeddings", self.base_url);
         let req_payload = OllamaEmbeddingRequest {
@@ -124,14 +139,13 @@ impl OllamaClient {
             .json(&req_payload)
             .send()
             .await
-            .with_context(|| format!("Failed to request embeddings from Ollama at {}", url))?;
+            .with_context(|| format!("Failed to request embeddings from Ollama at {url}"))?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let err_text = resp.text().await.unwrap_or_default();
-            anyhow::bail!("Ollama embeddings API error (status {}): {}", status, err_text);
+            anyhow::bail!("Ollama embeddings API error (status {status}): {err_text}");
         }
-
 
         let res: OllamaEmbeddingResponse = resp
             .json()
@@ -142,6 +156,13 @@ impl OllamaClient {
         Ok((res.embedding, elapsed))
     }
 
+    /// Generate a caption for `image_bytes` using the vision `model`, with the
+    /// given prompt or a default, returning the caption and elapsed time.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the request fails, the endpoint returns a
+    /// non-success status, or the generate payload cannot be parsed.
     pub async fn caption_image(
         &self,
         model: &str,
@@ -169,12 +190,14 @@ impl OllamaClient {
             .json(&req_payload)
             .send()
             .await
-            .with_context(|| format!("Failed to request vision image captioning from Ollama at {}", url))?;
+            .with_context(|| {
+                format!("Failed to request vision image captioning from Ollama at {url}")
+            })?;
 
         if !resp.status().is_success() {
             let status = resp.status();
             let err_text = resp.text().await.unwrap_or_default();
-            anyhow::bail!("Ollama vision generate API error (status {}): {}", status, err_text);
+            anyhow::bail!("Ollama vision generate API error (status {status}): {err_text}");
         }
 
         let res: OllamaGenerateResponse = resp
@@ -186,7 +209,6 @@ impl OllamaClient {
         Ok((res.response, elapsed))
     }
 }
-
 
 #[cfg(test)]
 mod tests {
@@ -209,4 +231,3 @@ mod tests {
         assert!(json.contains("test prompt"));
     }
 }
-

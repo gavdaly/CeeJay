@@ -8,6 +8,15 @@ members = [
     "crates/brain-mcp-accounting",
 ]
 
+[workspace.lints.clippy]
+all = "warn"
+cargo = "warn"
+pedantic = "warn"
+# Transitive dependencies pin incompatible versions of these crates; not fixable
+# at this level without upgrading third-party deps. Higher priority overrides the
+# `cargo` group's warn.
+multiple_crate_versions = { level = "allow", priority = 1 }
+
 [workspace.dependencies]
 anyhow = "1.0"
 thiserror = "1.0"

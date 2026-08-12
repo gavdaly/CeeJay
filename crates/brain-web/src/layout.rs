@@ -1,3 +1,5 @@
+use std::fmt::Write as _;
+
 pub struct NavItem {
     pub key: &'static str,
     pub label: &'static str,
@@ -5,25 +7,58 @@ pub struct NavItem {
 }
 
 pub const NAV_ITEMS: &[NavItem] = &[
-    NavItem { key: "home", label: "Home", path: "/" },
-    NavItem { key: "search", label: "Search", path: "/search" },
-    NavItem { key: "photos", label: "Photos", path: "/photos" },
-    NavItem { key: "documents", label: "Documents", path: "/documents" },
-    NavItem { key: "contacts", label: "Contacts", path: "/contacts" },
-    NavItem { key: "finance", label: "Finance", path: "/finance" },
-    NavItem { key: "upload", label: "Upload", path: "/upload" },
+    NavItem {
+        key: "home",
+        label: "Home",
+        path: "/",
+    },
+    NavItem {
+        key: "search",
+        label: "Search",
+        path: "/search",
+    },
+    NavItem {
+        key: "photos",
+        label: "Photos",
+        path: "/photos",
+    },
+    NavItem {
+        key: "documents",
+        label: "Documents",
+        path: "/documents",
+    },
+    NavItem {
+        key: "contacts",
+        label: "Contacts",
+        path: "/contacts",
+    },
+    NavItem {
+        key: "finance",
+        label: "Finance",
+        path: "/finance",
+    },
+    NavItem {
+        key: "upload",
+        label: "Upload",
+        path: "/upload",
+    },
 ];
 
 pub fn render_layout(app_name: &str, active: &str, title: &str, content: &str) -> String {
     let mut nav = String::new();
     for item in NAV_ITEMS {
-        let class = if item.key == active { " class=\"active\"" } else { "" };
-        nav.push_str(&format!(
+        let class = if item.key == active {
+            " class=\"active\""
+        } else {
+            ""
+        };
+        let _ = write!(
+            nav,
             "<li{class}><a href=\"{path}\">{label}</a></li>",
             class = class,
             path = item.path,
             label = item.label
-        ));
+        );
     }
 
     format!(
@@ -54,6 +89,6 @@ pub fn render_layout(app_name: &str, active: &str, title: &str, content: &str) -
     )
 }
 
-pub fn page(app_name: &str, active: &str, title: &str, content: String) -> String {
-    render_layout(app_name, active, title, &content)
+pub fn page(app_name: &str, active: &str, title: &str, content: &str) -> String {
+    render_layout(app_name, active, title, content)
 }

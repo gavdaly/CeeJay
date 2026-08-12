@@ -2,6 +2,12 @@
 name = "brain-core"
 version = "0.1.0"
 edition = "2021"
+description = "Core library for Family Brain"
+license = "MIT"
+repository = "https://github.com/gavdaly/CeeJay"
+readme = "../../README.md"
+keywords = ["family", "brain", "search", "llm", "self-hosted"]
+categories = ["command-line-utilities"]
 
 [dependencies]
 anyhow = { workspace = true }
@@ -36,3 +42,6 @@ tempfile = { workspace = true }
 [dev-dependencies]
 tempfile = { workspace = true }
 
+
+[lints]
+workspace = true

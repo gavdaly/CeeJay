@@ -1,14 +1,17 @@
 use anyhow::{Context, Result};
 use brain_core::{
-    Config, Database, FileStorageService, IngestionReport, chunk_and_store_contact,
-    chunk_and_store_document, chunk_and_store_email, infer_collection, is_csv_extension,
-    is_docx_extension, is_email_extension, is_json_extension, is_pdf_extension, is_vcf_extension,
-    extract_email_attachments, parse_docx_document, parse_email_document, parse_pdf_document,
-    parse_structured_document, parse_text_document, parse_vcf_contacts, register_files, walk_inbox,
+    chunk_and_store_contact, chunk_and_store_document, chunk_and_store_email,
+    extract_email_attachments, infer_collection, is_csv_extension, is_docx_extension,
+    is_email_extension, is_json_extension, is_pdf_extension, is_vcf_extension, parse_docx_document,
+    parse_email_document, parse_pdf_document, parse_structured_document, parse_text_document,
+    parse_vcf_contacts, register_files, walk_inbox, Config, Database, FileStorageService,
+    IngestionReport,
 };
 use clap::{Parser, Subcommand};
-use notify::{Config as NotifyConfig, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use notify::event::ModifyKind;
+use notify::{
+    Config as NotifyConfig, Event, EventKind, RecommendedWatcher, RecursiveMode, Watcher,
+};
 use std::fs;
 use std::path::PathBuf;
 use std::time::Duration;
@@ -170,7 +173,12 @@ async fn scan_once(config: &Config, dry_run: bool, reindex_unchanged: bool) -> R
     let storage = FileStorageService::new(&config.storage.originals_dir);
     let paths: Vec<(PathBuf, String)> = files
         .iter()
-        .map(|path| (path.clone(), infer_collection(path, &config.storage.inbox_dir)))
+        .map(|path| {
+            (
+                path.clone(),
+                infer_collection(path, &config.storage.inbox_dir),
+            )
+        })
         .collect();
     let report = register_files(db.pool(), &storage, &paths).await?;
 
@@ -184,10 +192,10 @@ async fn scan_once(config: &Config, dry_run: bool, reindex_unchanged: bool) -> R
     for file in &report.files {
         match file {
             brain_core::RegistrationResult::Imported(f) => {
-                info!(file_id = %f.file_id, mime = %f.mime_type, kind = %f.file_kind, "Imported")
+                info!(file_id = %f.file_id, mime = %f.mime_type, kind = %f.file_kind, "Imported");
             }
             brain_core::RegistrationResult::Duplicate(f) => {
-                warn!(file_id = %f.file_id, mime = %f.mime_type, kind = %f.file_kind, "Duplicate")
+                warn!(file_id = %f.file_id, mime = %f.mime_type, kind = %f.file_kind, "Duplicate");
             }
         }
     }
@@ -219,10 +227,54 @@ async fn scan_once(config: &Config, dry_run: bool, reindex_unchanged: bool) -> R
 }
 
 fn report_path(db_path: &std::path::Path) -> PathBuf {
-    db_path
-        .parent()
-        .map(|parent| parent.join("last-ingest-report.json"))
-        .unwrap_or_else(|| PathBuf::from("last-ingest-report.json"))
+    db_path.parent().map_or_else(
+        || PathBuf::from("last-ingest-report.json"),
+        |parent| parent.join("last-ingest-report.json"),
+    )
+}
+
+/// Parse one registered file as a document, dispatching on its extension.
+/// PDFs use the dedicated PDF parser, DOCX the DOCX parser, CSV/JSON the
+/// structured parser, and everything else the plain-text parser.
+async fn parse_registered_document(
+    db: &Database,
+    registered: &brain_core::RegisteredFile,
+) -> anyhow::Result<Option<brain_core::DocumentRecord>> {
+    if is_pdf_extension(&registered.original_path) {
+        parse_pdf_document(
+            db.pool(),
+            &registered.original_path,
+            &registered.file_id,
+            &registered.collection,
+        )
+        .await
+    } else if is_docx_extension(&registered.original_path) {
+        parse_docx_document(
+            db.pool(),
+            &registered.original_path,
+            &registered.file_id,
+            &registered.collection,
+        )
+        .await
+    } else if is_csv_extension(&registered.original_path)
+        || is_json_extension(&registered.original_path)
+    {
+        parse_structured_document(
+            db.pool(),
+            &registered.original_path,
+            &registered.file_id,
+            &registered.collection,
+        )
+        .await
+    } else {
+        parse_text_document(
+            db.pool(),
+            &registered.original_path,
+            &registered.file_id,
+            &registered.collection,
+        )
+        .await
+    }
 }
 
 /// Parse registered documents into the `documents` table and the FTS5 search
@@ -247,94 +299,64 @@ async fn index_documents(
 
     for file in files {
         let registered = match file {
-            brain_core::RegistrationResult::Imported(f) | brain_core::RegistrationResult::Duplicate(f) => f,
+            brain_core::RegistrationResult::Imported(f)
+            | brain_core::RegistrationResult::Duplicate(f) => f,
         };
         if registered.file_kind != "document" {
             continue;
         }
 
-        let result = if is_pdf_extension(&registered.original_path) {
-            parse_pdf_document(
-                db.pool(),
-                &registered.original_path,
-                &registered.file_id,
-                &registered.collection,
-            )
-            .await
-        } else if is_docx_extension(&registered.original_path) {
-            parse_docx_document(
-                db.pool(),
-                &registered.original_path,
-                &registered.file_id,
-                &registered.collection,
-            )
-            .await
-        } else if is_csv_extension(&registered.original_path) || is_json_extension(&registered.original_path)
-        {
-            parse_structured_document(
-                db.pool(),
-                &registered.original_path,
-                &registered.file_id,
-                &registered.collection,
-            )
-            .await
-        } else {
-            parse_text_document(
-                db.pool(),
-                &registered.original_path,
-                &registered.file_id,
-                &registered.collection,
-            )
-            .await
-        };
-
-        match result {
+        match parse_registered_document(db, registered).await {
             Ok(Some(doc)) => {
                 parsed += 1;
-                if doc.status == "needs_ocr" {
-                    needing_ocr += 1;
-                    warn!(
-                        document_id = %doc.id,
-                        file_id = %doc.file_id,
-                        title = %doc.title,
-                        "PDF has no extractable text; marked needs_ocr"
-                    );
-                } else if doc.status == "needs_parser_upgrade" {
-                    needing_parser_upgrade += 1;
-                    warn!(
-                        document_id = %doc.id,
-                        file_id = %doc.file_id,
-                        title = %doc.title,
-                        format = %doc.format,
-                        "Document has no extractable text; marked needs_parser_upgrade"
-                    );
-                } else {
-                    info!(
-                        document_id = %doc.id,
-                        file_id = %doc.file_id,
-                        title = %doc.title,
-                        format = %doc.format,
-                        "Indexed document"
-                    );
-                    match chunk_and_store_document(db.pool(), &doc).await {
-                        Ok(stored) => {
-                            chunks_created += stored.len();
-                            info!(
-                                document_id = %doc.id,
-                                chunks = stored.len(),
-                                "Chunked document"
-                            );
-                        }
-                        Err(err) => {
-                            warn!(
-                                path = %registered.original_path.display(),
-                                error = %err,
-                                "Failed to chunk document"
-                            );
-                            ingest_report.record_failure(
-                                registered.original_path.to_string_lossy().to_string(),
-                                err.to_string(),
-                            );
+                match doc.status.as_str() {
+                    "needs_ocr" => {
+                        needing_ocr += 1;
+                        warn!(
+                            document_id = %doc.id,
+                            file_id = %doc.file_id,
+                            title = %doc.title,
+                            "PDF has no extractable text; marked needs_ocr"
+                        );
+                    }
+                    "needs_parser_upgrade" => {
+                        needing_parser_upgrade += 1;
+                        warn!(
+                            document_id = %doc.id,
+                            file_id = %doc.file_id,
+                            title = %doc.title,
+                            format = %doc.format,
+                            "Document has no extractable text; marked needs_parser_upgrade"
+                        );
+                    }
+                    _ => {
+                        info!(
+                            document_id = %doc.id,
+                            file_id = %doc.file_id,
+                            title = %doc.title,
+                            format = %doc.format,
+                            "Indexed document"
+                        );
+                        match chunk_and_store_document(db.pool(), &doc).await {
+                            Ok(stored) => {
+                                chunks_created += stored.len();
+                                info!(
+                                    document_id = %doc.id,
+                                    chunks = stored.len(),
+                                    "Chunked document"
+                                );
+                            }
+                            Err(err) => {
+                                warn!(
+                                    path = %registered.original_path.display(),
+                                    error = %err,
+                                    "Failed to chunk document"
+                                );
+                                ingest_report.record_failure(
+                                    registered.original_path.to_string_lossy().to_string(),
+                                    err.to_string(),
+                                );
+                            }
                         }
                     }
                 }
@@ -360,6 +382,52 @@ async fn index_documents(
     ingest_report.record_chunks_created(chunks_created);
 }
 
+/// Extract and register the attachments of one email, logging each one and
+/// recording failures on the ingestion report. Returns the number of
+/// attachments extracted.
+async fn extract_attachments_for_email(
+    db: &Database,
+    storage: &FileStorageService,
+    registered: &brain_core::RegisteredFile,
+    email: &brain_core::EmailRecord,
+    ingest_report: &mut IngestionReport,
+) -> usize {
+    match extract_email_attachments(
+        db.pool(),
+        storage,
+        &registered.original_path,
+        &email.id,
+        &registered.collection,
+    )
+    .await
+    {
+        Ok(attachments) => {
+            for attachment in &attachments {
+                info!(
+                    email_id = %email.id,
+                    file_id = %attachment.file_id,
+                    name = %attachment.original_name,
+                    "Extracted email attachment"
+                );
+            }
+            attachments.len()
+        }
+        Err(err) => {
+            warn!(
+                email_id = %email.id,
+                path = %registered.original_path.display(),
+                error = %err,
+                "Failed to extract email attachments"
+            );
+            ingest_report.record_failure(
+                registered.original_path.to_string_lossy().to_string(),
+                err.to_string(),
+            );
+            0
+        }
+    }
+}
+
 /// Parse registered emails into the `emails` table, extract their attachments
 /// into `originals`, and split each email into searchable chunks indexed in the
 /// `chunks` table and the FTS5 `search_index` (see `chunk_and_store_email`).
@@ -377,7 +445,8 @@ async fn index_emails(
 
     for file in files {
         let registered = match file {
-            brain_core::RegistrationResult::Imported(f) | brain_core::RegistrationResult::Duplicate(f) => f,
+            brain_core::RegistrationResult::Imported(f)
+            | brain_core::RegistrationResult::Duplicate(f) => f,
         };
         if registered.file_kind != "email" {
             continue;
@@ -421,39 +490,9 @@ async fn index_emails(
                         );
                     }
                 }
-                match extract_email_attachments(
-                    db.pool(),
-                    storage,
-                    &registered.original_path,
-                    &email.id,
-                    &registered.collection,
-                )
-                .await
-                {
-                    Ok(attachments) => {
-                        attachments_extracted += attachments.len();
-                        for attachment in &attachments {
-                            info!(
-                                email_id = %email.id,
-                                file_id = %attachment.file_id,
-                                name = %attachment.original_name,
-                                "Extracted email attachment"
-                            );
-                        }
-                    }
-                    Err(err) => {
-                        warn!(
-                            email_id = %email.id,
-                            path = %registered.original_path.display(),
-                            error = %err,
-                            "Failed to extract email attachments"
-                        );
-                        ingest_report.record_failure(
-                            registered.original_path.to_string_lossy().to_string(),
-                            err.to_string(),
-                        );
-                    }
-                }
+                attachments_extracted +=
+                    extract_attachments_for_email(db, storage, registered, &email, ingest_report)
+                        .await;
             }
             Ok(None) => {}
             Err(err) => {
@@ -493,7 +532,8 @@ async fn index_contacts(
 
     for file in files {
         let registered = match file {
-            brain_core::RegistrationResult::Imported(f) | brain_core::RegistrationResult::Duplicate(f) => f,
+            brain_core::RegistrationResult::Imported(f)
+            | brain_core::RegistrationResult::Duplicate(f) => f,
         };
         if registered.file_kind != "contact" {
             continue;

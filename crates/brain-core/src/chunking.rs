@@ -30,6 +30,7 @@ pub struct TextChunk {
 /// characters and overlaps the previous chunk by `overlap` characters. Chunk
 /// boundaries prefer paragraph/line breaks so chunks start and end on clean
 /// boundaries when possible. Returns an empty vector for blank input.
+#[must_use]
 pub fn chunk_text(text: &str, chunk_size: usize, overlap: usize) -> Vec<String> {
     let chars: Vec<char> = text.chars().collect();
     if chars.is_empty() {
@@ -47,7 +48,11 @@ pub fn chunk_text(text: &str, chunk_size: usize, overlap: usize) -> Vec<String> 
             let break_at = chars[start..window_end]
                 .iter()
                 .rposition(|c| *c == '\n')
-                .or_else(|| chars[start..window_end].iter().rposition(|c| c.is_whitespace()))
+                .or_else(|| {
+                    chars[start..window_end]
+                        .iter()
+                        .rposition(|c| c.is_whitespace())
+                })
                 .filter(|pos| start + pos + 1 > start + overlap)
                 .map(|pos| start + pos + 1);
             if let Some(candidate) = break_at {
@@ -72,6 +77,10 @@ pub fn chunk_text(text: &str, chunk_size: usize, overlap: usize) -> Vec<String> 
 
 /// Remove every stored chunk that references `file_id`, keeping re-ingestion
 /// idempotent.
+///
+/// # Errors
+///
+/// Returns an error if the `SQLite` delete query fails.
 pub async fn delete_chunks_for_file(pool: &Pool<Sqlite>, file_id: &str) -> Result<()> {
     sqlx::query("DELETE FROM chunks WHERE file_id = ?")
         .bind(file_id)
@@ -83,6 +92,10 @@ pub async fn delete_chunks_for_file(pool: &Pool<Sqlite>, file_id: &str) -> Resul
 
 /// Remove every stored chunk that references a source, e.g. a re-parsed
 /// document whose ID changed.
+///
+/// # Errors
+///
+/// Returns an error if the `SQLite` delete query fails.
 pub async fn delete_source_chunks(
     pool: &Pool<Sqlite>,
     source_type: &str,
@@ -98,8 +111,14 @@ pub async fn delete_source_chunks(
 }
 
 /// Persist `chunks` into the `chunks` table.
+///
+/// # Errors
+///
+/// Returns an error if any insert query fails.
 pub async fn store_chunks(pool: &Pool<Sqlite>, chunks: &[TextChunk]) -> Result<()> {
     for chunk in chunks {
+        let chunk_index =
+            i64::try_from(chunk.chunk_index).context("chunk index does not fit in i64")?;
         sqlx::query(
             "INSERT INTO chunks
                 (id, source_type, source_id, file_id, chunk_index, title, body, collection, is_embedded, created_at)
@@ -109,7 +128,7 @@ pub async fn store_chunks(pool: &Pool<Sqlite>, chunks: &[TextChunk]) -> Result<(
         .bind(&chunk.source_type)
         .bind(&chunk.source_id)
         .bind(&chunk.file_id)
-        .bind(chunk.chunk_index as i64)
+        .bind(chunk_index)
         .bind(&chunk.title)
         .bind(&chunk.body)
         .bind(&chunk.collection)
@@ -129,6 +148,10 @@ pub async fn store_chunks(pool: &Pool<Sqlite>, chunks: &[TextChunk]) -> Result<(
 /// full body lives in indexed chunks, its redundant whole-document FTS row is
 /// removed so a keyword search returns exactly one entry per occurrence.
 /// Returns the stored chunks (empty when the document has no text).
+///
+/// # Errors
+///
+/// Returns an error if chunking or any database operation fails.
 pub async fn chunk_and_store_document(
     pool: &Pool<Sqlite>,
     doc: &DocumentRecord,
@@ -166,7 +189,8 @@ pub async fn chunk_and_store_document(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{Database, FileStorageService, RegistrationResult, register_files};
+    use crate::{register_files, Database, FileStorageService, RegistrationResult};
+    use std::fmt::Write as _;
     use std::path::PathBuf;
     use tempfile::tempdir;
 
@@ -178,7 +202,11 @@ mod tests {
 
     #[test]
     fn test_chunk_text_short_text_single_chunk() {
-        let chunks = chunk_text("Grandma baked apple pies.", DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP);
+        let chunks = chunk_text(
+            "Grandma baked apple pies.",
+            DEFAULT_CHUNK_SIZE,
+            DEFAULT_CHUNK_OVERLAP,
+        );
         assert_eq!(chunks.len(), 1);
         assert_eq!(chunks[0], "Grandma baked apple pies.");
     }
@@ -186,7 +214,11 @@ mod tests {
     #[test]
     fn test_chunk_text_long_text_produces_multiple_chunks() {
         let paragraph = "This is a sentence from Grandma's memoirs about growing up in Galway. ";
-        let chunks = chunk_text(&paragraph.repeat(200), DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP);
+        let chunks = chunk_text(
+            &paragraph.repeat(200),
+            DEFAULT_CHUNK_SIZE,
+            DEFAULT_CHUNK_OVERLAP,
+        );
         assert!(chunks.len() >= 2);
         for chunk in &chunks {
             assert!(!chunk.is_empty());
@@ -196,10 +228,21 @@ mod tests {
 
     #[test]
     fn test_chunk_text_overlap_keeps_boundary_words() {
-        let chunks = chunk_text(&"word ".repeat(3000), DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP);
+        let chunks = chunk_text(
+            &"word ".repeat(3000),
+            DEFAULT_CHUNK_SIZE,
+            DEFAULT_CHUNK_OVERLAP,
+        );
         assert!(chunks.len() >= 2);
 
-        let first_tail: String = chunks[0].chars().rev().take(50).collect::<String>().chars().rev().collect();
+        let first_tail: String = chunks[0]
+            .chars()
+            .rev()
+            .take(50)
+            .collect::<String>()
+            .chars()
+            .rev()
+            .collect();
         assert!(chunks[1].contains(&first_tail));
     }
 
@@ -207,11 +250,10 @@ mod tests {
     fn test_chunk_text_breaks_on_paragraph_boundaries() {
         let mut body = String::new();
         for i in 0..100 {
-            body.push_str(&format!(
-                "Paragraph {} with some filler words here to give it length. ",
-                i
-            ));
-            body.push('\n');
+            let _ = writeln!(
+                body,
+                "Paragraph {i} with some filler words here to give it length. "
+            );
         }
         let chunks = chunk_text(&body, DEFAULT_CHUNK_SIZE, DEFAULT_CHUNK_OVERLAP);
         assert!(chunks.len() >= 2);
@@ -278,7 +320,7 @@ mod tests {
             assert_eq!(row.1, doc.id);
             assert_eq!(row.2, file_id);
             assert_eq!(row.3, "memoirs");
-            assert_eq!(row.4, expected.chunk_index as i64);
+            assert_eq!(row.4, i64::try_from(expected.chunk_index).unwrap());
             assert_eq!(row.5, "household_documents");
         }
     }
@@ -299,7 +341,10 @@ mod tests {
         .unwrap()
         .unwrap();
 
-        let stored_len = chunk_and_store_document(db.pool(), &doc).await.unwrap().len();
+        let stored_len = chunk_and_store_document(db.pool(), &doc)
+            .await
+            .unwrap()
+            .len();
         assert!(stored_len >= 2);
 
         chunk_and_store_document(db.pool(), &doc).await.unwrap();
@@ -309,7 +354,7 @@ mod tests {
             .fetch_one(db.pool())
             .await
             .unwrap();
-        assert_eq!(count, stored_len as i64);
+        assert_eq!(count, i64::try_from(stored_len).unwrap());
     }
 
     #[tokio::test]
@@ -328,7 +373,10 @@ mod tests {
         .unwrap()
         .unwrap();
 
-        let empty = DocumentRecord { body: String::new(), ..doc };
+        let empty = DocumentRecord {
+            body: String::new(),
+            ..doc
+        };
         let stored = chunk_and_store_document(db.pool(), &empty).await.unwrap();
         assert!(stored.is_empty());
     }
@@ -336,7 +384,8 @@ mod tests {
     #[tokio::test]
     async fn test_chunks_are_keyword_searchable() {
         let dir = tempdir().unwrap();
-        let paragraph = "Grandma's memoirs about growing up in Galway with six sisters and a bakery. ";
+        let paragraph =
+            "Grandma's memoirs about growing up in Galway with six sisters and a bakery. ";
         let (db, file_id, file) = register_long_text_file(&dir, &paragraph.repeat(300)).await;
 
         let doc = crate::text_parser::parse_text_document(
@@ -397,7 +446,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(fts_count, second.len() as i64);
+        assert_eq!(fts_count, i64::try_from(second.len()).unwrap());
         assert!(fts_count >= 2);
     }
 

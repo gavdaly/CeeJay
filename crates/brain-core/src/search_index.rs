@@ -25,6 +25,12 @@ pub struct SearchResultRow {
 pub struct SearchIndex;
 
 impl SearchIndex {
+    /// Replace any existing FTS row for the source with `row`, keeping the
+    /// index in sync with re-parsed sources.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the delete or insert query fails.
     pub async fn index_row(pool: &Pool<Sqlite>, row: &SearchIndexRow) -> Result<()> {
         Self::delete_source(pool, &row.source_type, &row.source_id).await?;
 
@@ -44,7 +50,16 @@ impl SearchIndex {
         Ok(())
     }
 
-    pub async fn delete_source(pool: &Pool<Sqlite>, source_type: &str, source_id: &str) -> Result<()> {
+    /// Delete all FTS rows for a given source.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the delete query fails.
+    pub async fn delete_source(
+        pool: &Pool<Sqlite>,
+        source_type: &str,
+        source_id: &str,
+    ) -> Result<()> {
         sqlx::query("DELETE FROM search_index WHERE source_type = ? AND source_id = ?")
             .bind(source_type)
             .bind(source_id)
@@ -58,6 +73,10 @@ impl SearchIndex {
     /// Delete the FTS rows for every chunk belonging to `file_id`. Chunk ids
     /// are regenerated on every re-chunk, so this runs before re-chunking to
     /// avoid stale entries accumulating in `search_index`.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the delete query fails.
     pub async fn delete_chunks_for_file(pool: &Pool<Sqlite>, file_id: &str) -> Result<()> {
         sqlx::query(
             "DELETE FROM search_index WHERE source_type = 'chunk'
@@ -76,6 +95,10 @@ impl SearchIndex {
     /// this is per-source, so re-chunking one of several sources that share a
     /// `file_id` (multiple contacts in one `.vcf`) never removes siblings'
     /// rows.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the delete query fails.
     pub async fn delete_chunks_for_source(
         pool: &Pool<Sqlite>,
         source_type: &str,
@@ -97,6 +120,10 @@ impl SearchIndex {
     /// Insert one FTS row per chunk so chunks are keyword-searchable. The chunk
     /// carries its own `source_type = "chunk"` and `source_id` (its chunk id),
     /// along with the document title and collection.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if any chunk fails to be indexed.
     pub async fn index_chunks(pool: &Pool<Sqlite>, chunks: &[TextChunk]) -> Result<()> {
         for chunk in chunks {
             Self::index_row(
@@ -115,6 +142,13 @@ impl SearchIndex {
         Ok(())
     }
 
+    /// Run a keyword search over the FTS5 index. When `collection_filter` is
+    /// `Some`, results are restricted to that collection. Returns at most
+    /// `limit` results ordered by rank.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the FTS5 query fails.
     pub async fn search_fts(
         pool: &Pool<Sqlite>,
         query_text: &str,
@@ -125,6 +159,7 @@ impl SearchIndex {
         if clean_query.is_empty() {
             return Ok(Vec::new());
         }
+        let limit = i64::try_from(limit).context("search limit does not fit in i64")?;
 
         let fts_query = clean_query
             .split_whitespace()
@@ -142,7 +177,7 @@ impl SearchIndex {
             )
             .bind(&fts_query)
             .bind(collection)
-            .bind(limit as i64)
+            .bind(limit)
             .fetch_all(pool)
             .await
         } else {
@@ -153,7 +188,7 @@ impl SearchIndex {
                  ORDER BY rank LIMIT ?",
             )
             .bind(&fts_query)
-            .bind(limit as i64)
+            .bind(limit)
             .fetch_all(pool)
             .await
         }
@@ -161,14 +196,16 @@ impl SearchIndex {
 
         let results = rows
             .into_iter()
-            .map(|(source_type, source_id, collection, title, snippet, rank)| SearchResultRow {
-                source_type,
-                source_id,
-                collection,
-                title,
-                snippet,
-                rank,
-            })
+            .map(
+                |(source_type, source_id, collection, title, snippet, rank)| SearchResultRow {
+                    source_type,
+                    source_id,
+                    collection,
+                    title,
+                    snippet,
+                    rank,
+                },
+            )
             .collect();
 
         Ok(results)
@@ -186,7 +223,9 @@ mod tests {
         let dir = tempdir().unwrap();
         let db_path = dir.path().join("test_fts5.sqlite");
 
-        let db = Database::connect(&db_path).await.expect("Failed to connect");
+        let db = Database::connect(&db_path)
+            .await
+            .expect("Failed to connect");
         db.run_migrations().await.expect("Failed to run migrations");
 
         let sample_row = SearchIndexRow {
@@ -197,7 +236,9 @@ mod tests {
             body: "Combine fresh honeycrisp apples with cinnamon, nutmeg, and brown sugar. Bake at 375 degrees.".to_string(),
         };
 
-        SearchIndex::index_row(db.pool(), &sample_row).await.expect("Failed to index row");
+        SearchIndex::index_row(db.pool(), &sample_row)
+            .await
+            .expect("Failed to index row");
 
         let results = SearchIndex::search_fts(db.pool(), "cinnamon honeycrisp", None, 10)
             .await
@@ -208,4 +249,3 @@ mod tests {
         assert_eq!(results[0].title, "Grandma's Favorite Apple Pie Recipe");
     }
 }
-

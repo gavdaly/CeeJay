@@ -17,6 +17,7 @@ pub const DEFAULT_COLLECTION: &str = "household_documents";
 /// Infer the collection for a file from its top-level inbox subfolder.
 /// Files in the inbox root or in unrecognized folders default to
 /// `household_documents`. The match is case-insensitive.
+#[must_use]
 pub fn infer_collection(file_path: &Path, inbox_root: &Path) -> String {
     let folder = file_path
         .strip_prefix(inbox_root)
@@ -24,7 +25,7 @@ pub fn infer_collection(file_path: &Path, inbox_root: &Path) -> String {
         .and_then(|relative| relative.parent())
         .and_then(|parent| parent.components().next())
         .and_then(|component| component.as_os_str().to_str())
-        .map(|name| name.to_lowercase());
+        .map(str::to_lowercase);
 
     match folder {
         Some(name) if KNOWN_COLLECTIONS.contains(&name.as_str()) => name,

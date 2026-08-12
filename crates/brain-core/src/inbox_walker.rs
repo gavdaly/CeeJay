@@ -4,32 +4,44 @@ use std::path::{Path, PathBuf};
 fn is_hidden(path: &Path) -> bool {
     path.file_name()
         .and_then(|name| name.to_str())
-        .map(|name| name.starts_with('.'))
-        .unwrap_or(false)
+        .is_some_and(|name| name.starts_with('.'))
 }
 
+const TEMP_EXTENSIONS: [&str; 8] = [
+    "tmp",
+    "temp",
+    "swp",
+    "swo",
+    "part",
+    "crdownload",
+    "bak",
+    "orig",
+];
+
 fn is_temp_file(path: &Path) -> bool {
-    path.file_name()
-        .and_then(|name| name.to_str())
-        .map(|name| {
-            let lower = name.to_lowercase();
-            lower.ends_with("~")
-                || lower.starts_with('~')
-                || lower.ends_with(".tmp")
-                || lower.ends_with(".temp")
-                || lower.ends_with(".swp")
-                || lower.ends_with(".swo")
-                || lower.ends_with(".part")
-                || lower.ends_with(".crdownload")
-                || lower.ends_with(".bak")
-                || lower.ends_with(".orig")
-                || lower.ends_with(".ds_store")
+    let Some(name) = path.file_name().and_then(|name| name.to_str()) else {
+        return false;
+    };
+    let name_lower = name.to_lowercase();
+    if name_lower.ends_with('~') || name_lower.starts_with('~') || name_lower == ".ds_store" {
+        return true;
+    }
+    path.extension()
+        .and_then(|ext| ext.to_str())
+        .is_some_and(|ext| {
+            TEMP_EXTENSIONS
+                .iter()
+                .any(|temp_ext| ext.eq_ignore_ascii_case(temp_ext))
         })
-        .unwrap_or(false)
 }
 
 /// Recursively list candidate files under `root`, skipping hidden files and
 /// temp/backup files. Returns paths sorted lexicographically.
+///
+/// # Errors
+///
+/// Returns an error if the root directory does not exist or a directory entry
+/// cannot be read.
 pub fn walk_inbox(root: &Path) -> Result<Vec<PathBuf>> {
     if !root.exists() {
         anyhow::bail!("Inbox directory does not exist: {}", root.display());
